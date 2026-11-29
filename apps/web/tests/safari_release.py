@@ -42,8 +42,17 @@ def check_site(driver, base):
     new_refund("Winter coat refund")
     open_list()
     wait.until(lambda d: len(d.find_elements(By.CSS_SELECTOR, ".draft-link")) == 2)
-    links = driver.find_elements(By.CSS_SELECTOR, ".draft-link")
-    assert links[0].get_attribute("href") != links[1].get_attribute("href")
+    def draft_hrefs(driver):
+        links = driver.find_elements(By.CSS_SELECTOR, ".draft-link")
+        if len(links) != 2:
+            return False
+        try:
+            hrefs = [link.get_attribute("href") for link in links]
+        except StaleElementReferenceException:
+            return False
+        return hrefs if hrefs[0] != hrefs[1] else False
+
+    assert wait.until(draft_hrefs)
     click("//a[contains(@class,'draft-link') and contains(.,'Headphones refund')]")
     visible("#case-description")
     driver.refresh()
