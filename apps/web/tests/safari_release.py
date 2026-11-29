@@ -78,9 +78,17 @@ def check_site(driver, base):
     wait.until(lambda d: d.find_element(By.TAG_NAME, "html").get_attribute("data-theme") == "dark")
     driver.refresh()
     wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[value='dark']").is_selected())
-    if not driver.find_element(By.CSS_SELECTOR, "input[autocomplete='name']").is_displayed():
+    contact_details = "//details[.//summary[normalize-space()='联系资料']]"
+    if not driver.find_elements(By.XPATH, contact_details + "[@open]"):
         click("//summary[normalize-space()='联系资料']")
-    wait.until(lambda _: visible("input[autocomplete='name']").get_attribute("value") == "Safari Test")
+    def profile_saved(driver):
+        try:
+            field = driver.find_element(By.CSS_SELECTOR, "input[autocomplete='name']")
+            return field.is_displayed() and field.get_attribute("value") == "Safari Test"
+        except StaleElementReferenceException:
+            return False
+
+    assert wait.until(profile_saved)
     click("//summary[normalize-space()='清理数据']")
     click("//button[normalize-space()='清空当前工作区']")
     click("//dialog//button[normalize-space()='取消']")
