@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
 import { safeGetItem, safeSetItem } from "@/lib/client-storage";
 import type { Theme } from "@/types";
 
@@ -21,7 +21,7 @@ function applyTheme(theme: "light" | "dark") {
   }
 }
 
-export function useTheme() {
+function useThemeState() {
   const [theme, setThemeState] = useState<Theme>("system");
   const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
 
@@ -65,4 +65,17 @@ export function useTheme() {
   }, [resolvedTheme, setTheme]);
 
   return { theme, resolvedTheme, setTheme, toggleTheme, isDark: resolvedTheme === "dark" };
+}
+
+const ThemeContext = createContext<ReturnType<typeof useThemeState> | null>(null);
+
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const preference = useThemeState();
+  return <ThemeContext.Provider value={preference}>{children}</ThemeContext.Provider>;
+}
+
+export function useTheme() {
+  const preference = useContext(ThemeContext);
+  if (!preference) throw new Error("ThemeProvider is missing");
+  return preference;
 }

@@ -763,28 +763,6 @@ html {
   width: 2.75rem; height: 2.75rem; border-radius: .55rem; color: var(--desk-link);
 }
 .auth-password-button:hover { background: var(--desk-wash); }
-.settings-clear {
-  display: block; width: 100%; min-height: 2.75rem;
-  border-top: 1px solid var(--desk-line); padding: .45rem .5rem; text-align: start;
-  font-weight: 600; border-radius: .5rem;
-}
-.settings-clear:hover { background: rgb(var(--danger-light)); }
-.settings-display-actions { display: grid; }
-.settings-display-actions > :is(button, a) {
-  display: flex; gap: .7rem; align-items: center;
-  padding: .65rem .45rem; min-height: 3.2rem;
-  border-radius: .55rem; color: var(--desk-ink); font-weight: 500; text-align: start;
-}
-.settings-display-actions > :is(button, a):hover { background: var(--desk-hover); }
-.settings-display-actions svg { width: 1.18rem; height: 1.18rem; color: var(--desk-muted); }
-.settings-display-actions svg:last-child, .settings-switch { margin-inline-start: auto; }
-.settings-switch {
-  display: flex; align-items: center; width: 2.35rem; height: 1.4rem; padding: .17rem;
-  background: var(--desk-control-line); border-radius: 1rem;
-}
-.settings-switch::after { content: ""; width: 1.06rem; height: 1.06rem; border-radius: 50%; background: white; }
-[aria-checked="true"] .settings-switch { justify-content: end; background: var(--desk-accent); }
-
 .workspace-primary {
   display: inline-flex;
   align-items: center;

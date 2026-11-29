@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ThemeProvider } from "@/lib/use-theme";
 import { Header } from "@/components/layout/header";
 import { ElderModeProvider } from "@/components/layout/elder-mode-provider";
 import { AuthProvider } from "@/components/layout/auth-provider";
@@ -43,19 +44,21 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="min-h-screen flex flex-col font-sans transition-colors duration-300" style={{ background: "rgb(var(--bg-0))", color: "rgb(var(--fg-primary))" }}>
-        <ElderModeProvider>
-          <AuthProvider>
-            <ToastProvider>
-              <ConfirmProvider>
-                <div className="app-shell">
-                  <a className="site-skip" href="#main-content">跳到主要内容</a>
-                  <Header />
-                  <main id="main-content" tabIndex={-1}>{children}</main>
-                </div>
-              </ConfirmProvider>
-            </ToastProvider>
-          </AuthProvider>
-        </ElderModeProvider>
+        <ThemeProvider>
+          <ElderModeProvider>
+            <AuthProvider>
+              <ToastProvider>
+                <ConfirmProvider>
+                  <div className="app-shell">
+                    <a className="site-skip" href="#main-content">跳到主要内容</a>
+                    <Header />
+                    <main id="main-content" tabIndex={-1}>{children}</main>
+                  </div>
+                </ConfirmProvider>
+              </ToastProvider>
+            </AuthProvider>
+          </ElderModeProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

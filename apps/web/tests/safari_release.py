@@ -54,7 +54,28 @@ def check_site(driver, base):
     assert visible(".draft-link strong").text == "Winter coat refund"
     assert len(driver.find_elements(By.CSS_SELECTOR, ".draft-link")) == 1
     assert visible(".case-card-title").text == "Headphones refund"
-    print("Native Safari", driver.capabilities["browserVersion"], "passed independent draft and saved case flows.")
+    driver.get(urljoin(base, "settings/"))
+    click("//summary[normalize-space()='联系资料']")
+    field = visible("input[autocomplete='name']")
+    wait.until(lambda _: field.is_enabled())
+    field.send_keys("Safari Test")
+    click("//button[normalize-space()='保存资料']")
+    wait.until(expect.visibility_of_element_located((By.XPATH, "//*[text()='本机资料已保存']")))
+    click("//label[span[text()='深色']]")
+    wait.until(lambda d: d.find_element(By.TAG_NAME, "html").get_attribute("data-theme") == "dark")
+    driver.refresh()
+    wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[value='dark']").is_selected())
+    if not driver.find_element(By.CSS_SELECTOR, "input[autocomplete='name']").is_displayed():
+        click("//summary[normalize-space()='联系资料']")
+    wait.until(lambda _: visible("input[autocomplete='name']").get_attribute("value") == "Safari Test")
+    click("//summary[normalize-space()='清理数据']")
+    click("//button[normalize-space()='清空当前工作区']")
+    click("//dialog//button[normalize-space()='取消']")
+    open_list()
+    assert visible(".draft-link strong").text == "Winter coat refund"
+    assert visible(".case-card-title").text == "Headphones refund"
+    print("Native Safari", driver.capabilities["browserVersion"],
+          "passed independent drafts, saved cases, contact details, appearance and clear cancellation.")
 
 
 if __name__ == "__main__":

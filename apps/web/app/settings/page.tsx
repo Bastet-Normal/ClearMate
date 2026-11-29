@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTheme } from "@/lib/use-theme";
 import Link from "next/link";
 import { CaseBack } from "@/components/ui/case-back";
-import { ChevronRight, Download, Moon, Upload, UserRound } from "lucide-react";
+import { BookUser, ChevronRight, Contrast, Download, Settings2, Trash2, Upload, UserRound } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm";
 import { useToast } from "@/components/ui/toast";
 import { getStoredProfile, getStoredUser, isApiAuthenticated, isLoggedIn, logout, setStoredProfile, workspaceScope } from "@/lib/local-store";
@@ -14,6 +14,12 @@ import { checkApiAvailable } from "@/lib/unified-analyze";
 import { clearClearMateData, downloadBackup, importClearMateData, MAX_BACKUP_BYTES, parseBackup } from "@/lib/workspace-backup";
 import type { Workspace } from "@/lib/workspace-schema";
 
+const APPEARANCES = [
+  { value: "system", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+] as const;
+
 const ENGINES: { mode: LLMMode; label: string; description: string }[] = [
   { mode: "local", label: "设备端整理", description: "使用内置规则，标题和材料留在本机。" },
   { mode: "gemini-key", label: "Gemini API Key", description: "手动配置的实验功能，整理前会逐次确认发送内容。" },
@@ -22,11 +28,12 @@ const ENGINES: { mode: LLMMode; label: string; description: string }[] = [
 ];
 
 export default function SettingsPage() {
-  const { resolvedTheme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
   const [signedIn, setSignedIn] = useState(false);
   const confirm = useConfirm();
   const { toast } = useToast();
-  const [profile, setProfile] = useState({ real_name: "", phone: "" });
+  const [profile, setProfile] = useState<{ real_name: string; phone: string } | null>(null);
+  const [profileError, setProfileError] = useState(false);
   const [nickname, setNickname] = useState("");
   const [mode, setMode] = useState<LLMMode>("local");
   const [apiUrl, setApiUrlInput] = useState("");
@@ -42,12 +49,18 @@ export default function SettingsPage() {
     const load = () => {
       const request = ++version;
       setSignedIn(isLoggedIn());
-      setNickname(getStoredUser()?.nickname ?? "");
+      setNickname(isLoggedIn() ? getStoredUser()?.nickname ?? "" : "");
       setMode(getLLMMode());
       setApiUrlInput(getApiUrl());
       setKeyInput(getGeminiApiKey());
       setPreview(undefined);
-      getStoredProfile().then((data) => { if (request === version) setProfile(data); }).catch(() => {});
+      setProfile(null);
+      setProfileError(false);
+      getStoredProfile().then((data) => {
+        if (request === version) setProfile(data);
+      }).catch(() => {
+        if (request === version) setProfileError(true);
+      });
     };
     load();
     const oauth = getOAuthStatus();
@@ -108,7 +121,7 @@ export default function SettingsPage() {
   async function clearWorkspace() {
     const scope = workspaceScope();
     if (!await confirm({
-      title: "清空设备工作区？", message: "会删除当前工作区的事项、分析、证据和模板预填资料。",
+      title: "清空设备工作区？", message: "会删除当前工作区的事项、草稿、整理记录、证据和联系资料。",
       confirmText: "确认清空", danger: true,
     }) || scope !== workspaceScope()) return;
     setBusy(true);
@@ -124,6 +137,8 @@ export default function SettingsPage() {
     }
   }
 
+  const engineLabel = ENGINES.find((entry) => entry.mode === mode)?.label;
+
   return (
     <div className="workspace-page">
       <div className="workspace-shell account-shell workspace-flow">
@@ -132,62 +147,143 @@ export default function SettingsPage() {
           <header className="workspace-intro"><div><h1>设置与账户</h1></div></header>
         </div>
         <div className="preferences">
-          <section className="preference-group" aria-labelledby="display-heading">
-            <h2 id="display-heading" className="workspace-section-title">显示与账户</h2>
-            <div className="preference-body">
-              <div className="settings-display-actions">
-                <button type="button" role="switch" aria-checked={resolvedTheme === "dark"} onClick={toggleTheme}>
-                  <Moon aria-hidden="true" /> 深色模式 <span className="settings-switch" aria-hidden="true" />
-                </button>
+          <section className="preference-group" aria-labelledby="account-heading">
+            <h2 id="account-heading">账户与资料</h2>
+            <div className="preference-list">
+              <div className="preference-row account-identity">
+                <span className="account-avatar"><UserRound aria-hidden="true" /></span>
+                <div className="preference-label">
+                  <strong>{signedIn ? nickname || "我的账户" : "访客工作区"}</strong>
+                  <span className="preference-hint">资料保存在此浏览器</span>
+                </div>
                 {signedIn
-                  ? <button type="button" onClick={async () => {
-                    await logout(); setSignedIn(isLoggedIn());
-                  }}><UserRound aria-hidden="true" /> 退出账户 <ChevronRight aria-hidden="true" /></button>
-                  : <Link href="/login"><UserRound aria-hidden="true" /> 登录账户 <ChevronRight aria-hidden="true" /></Link>}
+                  ? <button type="button" className="account-action" onClick={logout}>退出账户</button>
+                  : <Link className="account-action" href="/login">登录账户</Link>}
               </div>
-            </div>
-          </section>
-          <section className="preference-group" aria-labelledby="privacy-heading">
-            <h2 id="privacy-heading" className="workspace-section-title">我的资料</h2>
-            <div className="preference-body">
-              <p className="workspace-copy">{nickname ? `当前账户工作区 · ${nickname}` : "当前使用此设备的访客工作区。"} 事项和资料保存在当前浏览器。</p>
-              <p className="workspace-copy">姓名和电话可按需填入沟通材料，且不会加入模型请求。请仅在自己信任的设备上保存此类资料。</p>
-              <form className="grid gap-3 sm:grid-cols-2" onSubmit={async (event) => {
-                event.preventDefault();
-                try {
-                  await setStoredProfile({ real_name: profile.real_name.trim(), phone: profile.phone.trim() });
-                  toast.success("本机资料已保存");
-                } catch { toast.error("资料未保存"); }
-              }}>
-                <label className="font-semibold">姓名
-                  <input className="workspace-input mt-1.5" autoComplete="name" maxLength={100} value={profile.real_name}
-                    onChange={(event) => setProfile({ ...profile, real_name: event.target.value })} />
-                </label>
-                <label className="font-semibold">联系电话
-                  <input type="tel" className="workspace-input mt-1.5" autoComplete="tel" maxLength={60} value={profile.phone}
-                    onChange={(event) => setProfile({ ...profile, phone: event.target.value })} />
-                </label>
-                <div className="sm:col-span-2"><button type="submit" className="workspace-primary">保存资料</button></div>
-              </form>
+              <details>
+                <summary className="preference-row">
+                  <BookUser aria-hidden="true" /><span className="preference-label">联系资料</span>
+                  <ChevronRight className="preference-chevron" aria-hidden="true" />
+                </summary>
+                <form className="preference-detail profile-form" onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (!profile) return;
+                  try {
+                    await setStoredProfile({ real_name: profile.real_name.trim(), phone: profile.phone.trim() });
+                    toast.success("本机资料已保存");
+                  } catch { toast.error("资料未保存"); }
+                }}>
+                  <p className="preference-hint">姓名和电话均为选填，可预填到沟通材料中，不会加入模型请求。请仅在信任的设备上保存。</p>
+                  {profileError && !profile && <p role="alert">联系资料暂时无法读取，请刷新页面再试。</p>}
+                  <div className="profile-fields">
+                    <label>姓名
+                      <input className="workspace-input" autoComplete="name" maxLength={100} value={profile?.real_name ?? ""} disabled={!profile}
+                        onChange={(event) => profile && setProfile({ ...profile, real_name: event.target.value })} />
+                    </label>
+                    <label>联系电话
+                      <input type="tel" className="workspace-input" autoComplete="tel" maxLength={60} value={profile?.phone ?? ""} disabled={!profile}
+                        onChange={(event) => profile && setProfile({ ...profile, phone: event.target.value })} />
+                    </label>
+                  </div>
+                  <button type="submit" className="workspace-primary" disabled={!profile}>保存资料</button>
+                </form>
+              </details>
             </div>
           </section>
 
-          <section className="preference-group" aria-labelledby="backup-heading">
-            <h2 id="backup-heading" className="workspace-section-title">备份与恢复</h2>
-            <div className="preference-body">
-              <p className="workspace-copy">备份只包含当前工作区的内容。它可能含有私密材料，请妥善保存。</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" onClick={exportBackup} disabled={busy} className="btn btn-md btn-secondary"><Download className="h-4 w-4" /> 下载备份文件</button>
-                <button type="button" onClick={() => backupInput.current?.click()} disabled={busy} className="btn btn-md btn-secondary"><Upload className="h-4 w-4" /> 选择备份</button>
-                <input ref={backupInput} tabIndex={-1} aria-label="选择 ClearMate 备份文件" type="file" className="sr-only" accept=".json,application/json"
-                  onChange={(event) => {
-                    const file = event.currentTarget.files?.[0];
-                    event.currentTarget.value = "";
-                    if (file) void inspectBackup(file);
-                  }} />
+          <section className="preference-group" aria-labelledby="preferences-heading">
+            <h2 id="preferences-heading">使用偏好</h2>
+            <div className="preference-list">
+              <div className="preference-row theme-row">
+                <Contrast aria-hidden="true" /><span id="appearance-label" className="preference-label">界面外观</span>
+                <fieldset className="theme-picker" aria-labelledby="appearance-label">
+                  {APPEARANCES.map((option) => (
+                    <label key={option.value}>
+                      <input type="radio" name="appearance" value={option.value} checked={theme === option.value}
+                        onChange={() => setTheme(option.value)} />
+                      <span>{option.label}</span>
+                    </label>
+                  ))}
+                </fieldset>
               </div>
+              <details>
+                <summary className="preference-row">
+                  <Settings2 aria-hidden="true" /><span className="preference-label">整理方式</span>
+                  <span className="preference-value">{engineLabel}</span><ChevronRight className="preference-chevron" aria-hidden="true" />
+                </summary>
+                <div className="preference-detail">
+                  <fieldset className="engine-options">
+                    <legend className="sr-only">整理方式</legend>
+                    {ENGINES.map((entry) => (
+                      <label key={entry.mode} className="engine-option">
+                        <input type="radio" name="engine" value={entry.mode} checked={mode === entry.mode}
+                          onChange={() => { setLLMMode(entry.mode); setMode(entry.mode); }} />
+                        <span><strong className="block">{entry.label}</strong><span className="preference-hint">{entry.description}</span></span>
+                      </label>
+                    ))}
+                  </fieldset>
+                  {mode === "gemini-key" && <form className="mt-4 space-y-3" onSubmit={(event) => {
+                    event.preventDefault(); setGeminiApiKey(keyInput.trim()); toast.success(keyInput.trim() ? "已保存本机 API Key" : "已清除 API Key");
+                  }}>
+                    <label className="block text-sm font-semibold">Gemini API Key <input type="password" autoComplete="off" value={keyInput}
+                      onChange={(event) => setKeyInput(event.target.value)} className="workspace-input mt-1.5" /></label>
+                    <button type="submit" className="btn btn-sm btn-secondary">保存 Key</button>
+                  </form>}
+                  {mode === "gemini-oauth" && <div className="mt-4 space-y-2 text-sm">
+                    {!isOAuthConfigured() ? <p>当前站点尚未设置 Google 授权。</p>
+                      : oauthActive ? <><p>已连接 {oauthEmail || "Google 账号"}</p><button type="button" className="btn btn-sm btn-secondary" onClick={() => {
+                        logoutGoogle(); setOauthActive(false); setOauthEmail(undefined);
+                      }}>断开授权</button></>
+                        : <button type="button" disabled={busy} className="btn btn-sm btn-secondary" onClick={async () => {
+                          setBusy(true);
+                          try { await loginWithGoogle(); const status = getOAuthStatus(); setOauthActive(status.active); setOauthEmail(status.email); }
+                          catch { toast.error("Google 授权未完成"); }
+                          finally { setBusy(false); }
+                        }}>连接 Google</button>}
+                  </div>}
+                  {mode === "api" && <form className="mt-4 space-y-3" onSubmit={async (event) => {
+                    event.preventDefault();
+                    setBusy(true);
+                    try {
+                      setApiUrl(apiUrl);
+                      setApiUrlInput(getApiUrl());
+                      if (await checkApiAvailable()) toast.success("自建服务可以访问");
+                      else toast.error("自建服务暂时无法访问");
+                    } catch (error) { toast.error("地址无法保存", error instanceof Error ? error.message : undefined); }
+                    finally { setBusy(false); }
+                  }}>
+                    <label className="block text-sm font-semibold">自建服务地址 <input value={apiUrl}
+                      onChange={(event) => setApiUrlInput(event.target.value)} className="workspace-input mt-1.5" /></label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button type="submit" className="btn btn-sm btn-secondary" disabled={busy}>保存并测试地址</button>
+                      {!isApiAuthenticated() && <Link href="/login" className="care-text-button">登录自建服务</Link>}
+                    </div>
+                  </form>}
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <section className="preference-group" aria-labelledby="data-heading">
+            <h2 id="data-heading">工作区数据</h2>
+            <div className="preference-list">
+              <button type="button" className="preference-row" onClick={exportBackup} disabled={busy}>
+                <Download aria-hidden="true" />
+                <span className="preference-label">下载备份文件<span className="preference-hint">备份可能含私密资料，请妥善保存</span></span>
+              </button>
+              <button type="button" className="preference-row" onClick={() => backupInput.current?.click()} disabled={busy}>
+                <Upload aria-hidden="true" />
+                <span className="preference-label">从备份恢复<span className="preference-hint">选择备份文件，预览后再决定如何导入</span></span>
+                <ChevronRight className="preference-chevron" aria-hidden="true" />
+              </button>
+              <input ref={backupInput} aria-label="选择 ClearMate 备份文件" type="file" hidden accept=".json,application/json"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) void inspectBackup(file);
+                }} />
               {preview && (
-                <div className="space-y-3 rounded-xl border border-border p-4" role="status">
+                <div className="preference-detail space-y-3" role="status">
                   <strong className="break-all">{preview.name}</strong>
                   <p className="workspace-copy">备份含 {preview.data.tasks.length} 件事项、{preview.data.analyses.length} 次整理记录{preview.data.case_drafts?.length ? `、${preview.data.case_drafts.length} 份草稿` : ""}。</p>
                   <div className="flex flex-wrap gap-2">
@@ -197,63 +293,15 @@ export default function SettingsPage() {
                   </div>
                 </div>
               )}
-              <button type="button" disabled={busy} onClick={clearWorkspace} className="settings-clear text-red-700 dark:text-red-300">清空当前工作区</button>
-            </div>
-          </section>
-
-          <section className="preference-group" aria-labelledby="engine-heading">
-            <h2 id="engine-heading" className="workspace-section-title">整理方式</h2>
-            <div className="preference-body">
-              <p className="workspace-copy">当前使用 {ENGINES.find((entry) => entry.mode === mode)?.label}。</p>
-              <details className="rounded-xl border border-border p-4" open={mode !== "local" || undefined}>
-                <summary className="cursor-pointer font-semibold">引擎选择与实验功能</summary>
-                <fieldset className="mt-4 space-y-2">
-                  <legend className="sr-only">整理方式</legend>
-                  {ENGINES.map((entry) => (
-                    <label key={entry.mode} className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
-                      <input type="radio" name="engine" value={entry.mode} checked={mode === entry.mode} className="mt-1"
-                        onChange={() => { setLLMMode(entry.mode); setMode(entry.mode); }} />
-                      <span><strong className="block">{entry.label}</strong><span className="mt-1 block text-fg-muted">{entry.description}</span></span>
-                    </label>
-                  ))}
-                </fieldset>
-                {mode === "gemini-key" && <form className="mt-4 space-y-3" onSubmit={(event) => {
-                  event.preventDefault(); setGeminiApiKey(keyInput.trim()); toast.success(keyInput.trim() ? "已保存本机 API Key" : "已清除 API Key");
-                }}>
-                  <label className="block text-sm font-semibold">Gemini API Key <input type="password" autoComplete="off" value={keyInput}
-                    onChange={(event) => setKeyInput(event.target.value)} className="workspace-input mt-1.5" /></label>
-                  <button type="submit" className="btn btn-sm btn-secondary">保存 Key</button>
-                </form>}
-                {mode === "gemini-oauth" && <div className="mt-4 space-y-2 text-sm">
-                  {!isOAuthConfigured() ? <p>当前站点尚未设置 Google 授权。</p>
-                    : oauthActive ? <><p>已连接 {oauthEmail || "Google 账号"}</p><button type="button" className="btn btn-sm btn-secondary" onClick={() => {
-                      logoutGoogle(); setOauthActive(false); setOauthEmail(undefined);
-                    }}>断开授权</button></>
-                      : <button type="button" disabled={busy} className="btn btn-sm btn-secondary" onClick={async () => {
-                        setBusy(true);
-                        try { await loginWithGoogle(); const status = getOAuthStatus(); setOauthActive(status.active); setOauthEmail(status.email); }
-                        catch { toast.error("Google 授权未完成"); }
-                        finally { setBusy(false); }
-                      }}>连接 Google</button>}
-                </div>}
-                {mode === "api" && <form className="mt-4 space-y-3" onSubmit={async (event) => {
-                  event.preventDefault();
-                  setBusy(true);
-                  try {
-                    setApiUrl(apiUrl);
-                    setApiUrlInput(getApiUrl());
-                    if (await checkApiAvailable()) toast.success("自建服务可以访问");
-                    else toast.error("自建服务暂时无法访问");
-                  } catch (error) { toast.error("地址无法保存", error instanceof Error ? error.message : undefined); }
-                  finally { setBusy(false); }
-                }}>
-                  <label className="block text-sm font-semibold">自建服务地址 <input value={apiUrl}
-                    onChange={(event) => setApiUrlInput(event.target.value)} className="workspace-input mt-1.5" /></label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button type="submit" className="btn btn-sm btn-secondary" disabled={busy}>保存并测试地址</button>
-                    {!isApiAuthenticated() && <Link href="/login" className="care-text-button">登录自建服务</Link>}
-                  </div>
-                </form>}
+              <details>
+                <summary className="preference-row">
+                  <Trash2 aria-hidden="true" /><span className="preference-label">清理数据</span>
+                  <ChevronRight className="preference-chevron" aria-hidden="true" />
+                </summary>
+                <div className="preference-detail">
+                  <p className="preference-hint">清空会删除本工作区的事项、草稿、证据和联系资料。需要保留时，请先下载备份。</p>
+                  <button type="button" disabled={busy} onClick={clearWorkspace} className="clear-workspace">清空当前工作区</button>
+                </div>
               </details>
             </div>
           </section>

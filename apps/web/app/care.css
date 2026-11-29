@@ -920,18 +920,95 @@
 .check-position progress { flex: 1; min-width: 3rem; max-width: 15rem; height: .3rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; accent-color: var(--desk-accent); }
 .check-position progress::-webkit-progress-bar { background-color: var(--desk-track); }
 .check-position progress::-webkit-progress-value { background-color: var(--desk-accent); border-radius: 1rem; }
-.preferences { container-type: inline-size; display: grid; gap: var(--page-gap); }
-.preference-group { display: grid; min-width: 0; align-items: start; gap: .6rem 1.35rem; }
-.preference-group h2 { padding-inline-start: .35rem; font-size: 1.15rem; }
-.preference-group h2 svg { color: var(--desk-link); flex: none; }
-.preference-body {
-  display: grid; min-width: 0; gap: .9rem; padding: var(--panel-inset);
-  border-radius: 1.15rem; background: var(--desk-panel);
+.preferences {
+  --row-inset: clamp(.88rem, 2vw, 1.3rem);
+  display: grid; gap: clamp(1.35rem, 3.5vw, 2rem); container-type: inline-size;
 }
-.preference-body > :is(form, details, fieldset) { min-width: 0; }
-@container (min-width: 37rem) {
-  .preference-group { grid-template-columns: 9.4rem minmax(0, 1fr); }
-  .preference-group h2 { padding-block-start: var(--panel-inset); }
+.preference-group { display: grid; min-width: 0; gap: .55rem; }
+.preference-group h2 { color: var(--desk-muted); font-size: .96rem; font-weight: 600; line-height: 1.5; }
+.preference-list {
+  background: var(--desk-panel); border: 1px solid var(--desk-line);
+  border-radius: 1rem; overflow: hidden;
+}
+.preference-row {
+  display: flex; align-items: center; gap: .85rem; width: 100%; min-height: 3.45rem;
+  padding: .72rem var(--row-inset); color: var(--desk-ink); text-align: start;
+}
+.preference-list > :is(.preference-row, details) { position: relative; }
+.preference-list > :is(.preference-row, details) ~ :is(.preference-row, details)::before {
+  content: ""; position: absolute; z-index: 1; top: 0; inset-inline: var(--row-inset);
+  height: 1px; background: var(--desk-line); pointer-events: none;
+}
+.preference-row > svg { flex: none; width: 1.2rem; height: 1.2rem; color: var(--desk-link); stroke-width: 1.65; }
+.preference-label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 1.04rem; font-weight: 520; line-height: 1.5; }
+.preference-hint, .preference-value { color: var(--desk-muted); font-size: .92rem; font-weight: 400; line-height: 1.5; }
+.preference-hint { display: block; margin-top: .12rem; overflow-wrap: anywhere; }
+.preference-value { max-width: 48%; text-align: end; overflow-wrap: anywhere; }
+.account-identity { padding-block: 1rem; }
+.account-avatar {
+  display: grid; flex: none; place-items: center; width: 2.65rem; aspect-ratio: 1;
+  border-radius: 50%; background: var(--desk-wash); color: var(--desk-link);
+}
+.account-avatar svg { width: 1.4rem; height: 1.4rem; stroke-width: 1.65; }
+.account-identity strong { font-size: 1.13rem; font-weight: 600; }
+.account-action {
+  display: inline-flex; align-items: center; min-height: 2.75rem; padding-inline: .85rem;
+  border-radius: 999px; background: var(--desk-wash); color: var(--desk-link); font-weight: 550; white-space: nowrap;
+}
+.preference-row:is(button, summary), .theme-picker label, .engine-option { cursor: pointer; }
+.preference-row:is(button, summary):focus-visible { outline-offset: -3px; }
+.preference-list summary { list-style: none; border-radius: 0; }
+.preference-list summary::-webkit-details-marker { display: none; }
+.preference-row .preference-chevron { width: .95rem; height: .95rem; color: var(--desk-muted); }
+.preference-list details[open] > summary { background: transparent; }
+.preference-list details[open] > summary .preference-chevron { transform: rotate(90deg); }
+.preference-row:is(button, summary):active { background: var(--desk-press); }
+@media (hover: hover) and (pointer: fine) {
+  .preference-row:is(button, summary):hover:not(:active, :disabled),
+  .theme-picker label:hover > span, .engine-option:hover { background: var(--desk-hover); }
+  .account-action:hover { background: var(--desk-selected); }
+}
+.theme-picker {
+  display: flex; flex: 0 1 auto; min-width: 0; padding: .16rem;
+  border-radius: .82rem; background: var(--desk-background);
+}
+.theme-picker label { flex: 1 0 auto; position: relative; text-align: center; }
+.theme-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.theme-picker span {
+  display: grid; place-items: center; padding-inline: .78rem; min-height: max(44px, 2.5rem);
+  color: var(--desk-muted); border-radius: .66rem; font-size: .94rem;
+}
+.theme-picker input:checked + span {
+  color: var(--desk-link); background: var(--desk-panel); box-shadow: 0 1px 3px #0002; font-weight: 600;
+}
+.theme-picker input:focus-visible + span { outline: 2px solid var(--desk-link); outline-offset: -2px; }
+.preference-detail { padding: .25rem var(--row-inset) 1.1rem; }
+.preference-detail > .preference-hint { max-width: 40em; }
+.profile-form, .profile-fields { display: grid; gap: .9rem; }
+.profile-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.profile-fields label { display: grid; gap: .3rem; font-size: .95rem; font-weight: 550; }
+.profile-form .workspace-primary { justify-self: start; }
+.engine-options { display: grid; gap: .15rem; }
+.engine-option {
+  display: flex; align-items: baseline; gap: .7rem; padding: .65rem .8rem; border-radius: .65rem;
+}
+.engine-option:has(:checked) { background: var(--desk-wash); }
+.engine-option input { flex: none; align-self: start; margin-top: .33rem; accent-color: var(--desk-link); }
+.elder-mode .engine-option input { min-height: 0 !important; }
+.elder-mode .theme-picker span { min-height: 54px; }
+.engine-option strong { font-weight: 550; }
+.clear-workspace {
+  min-height: 2.75rem; margin-top: .65rem; padding-inline: .9rem; border-radius: .65rem;
+  color: var(--care-rose-ink); background: var(--care-rose-paper); font-weight: 550;
+}
+@container (max-width: 28rem) {
+  .theme-row { flex-wrap: wrap; row-gap: .5rem; }
+  .theme-picker { flex-basis: 100%; }
+}
+@container (max-width: 19rem) {
+  .account-identity { flex-wrap: wrap; }
+  .account-identity .preference-label { flex-basis: calc(100% - 4rem); }
+  .preference-row { gap: .58rem; }
 }
 .guide-article { display: grid; gap: 1rem; min-width: 0; }
 .guide-article-header, .guide-contacts li {
