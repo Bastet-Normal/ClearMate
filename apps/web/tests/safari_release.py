@@ -75,6 +75,18 @@ def check_site(driver, base):
     click("//summary[normalize-space()='清理数据']")
     click("//button[normalize-space()='清空当前工作区']")
     click("//dialog//button[normalize-space()='取消']")
+    driver.get(urljoin(base, "self-check/"))
+    click("//button[normalize-space()='有']")
+    click("//button[normalize-space()='查看结果']")
+    assert visible(".check-report h2").text == "请先暂停风险操作"
+    click("//button[normalize-space()='回看我的回答']")
+    click("//button[normalize-space()='消费售后']")
+    visible(".check-question")
+    click("//button[normalize-space()='没有']")
+    click("//button[normalize-space()='查看结果']")
+    assert visible(".check-report h2").text == "自检下一步"
+    width = driver.execute_script("return [document.documentElement.clientWidth, document.documentElement.scrollWidth]")
+    assert width[1] <= width[0] + 1, f"self-check overflow: {width}"
     open_list()
     assert visible(".draft-link strong").text == "Winter coat refund"
     assert visible(".case-card-title").text == "Headphones refund"

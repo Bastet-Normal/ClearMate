@@ -126,7 +126,7 @@ export default function SelfCheckPage() {
 
   return (
     <div className="workspace-page">
-      <div className="workspace-shell guide-shell workspace-flow">
+      <div className="workspace-shell guide-shell check-shell workspace-flow">
         <div>
           <CaseBack href="/">返回首页</CaseBack>
           <header className="workspace-intro"><div><h1>风险自检</h1><p>按您知道的情况回答。</p></div></header>
@@ -166,11 +166,13 @@ export default function SelfCheckPage() {
           </section>
         )}
         {reported && (
-          <section className="workspace-panel workspace-section check-report space-y-4" aria-label="自检结果" aria-live="polite" data-urgent={!!urgent}>
-            <h2 ref={reportHeading} tabIndex={-1} className="workspace-section-title">{urgent ? "请先暂停风险操作" : "自检下一步"}</h2>
-            <p className="journal-section-heading">{nextStep}</p>
-            {answered < list.questions.length && <p className="workspace-copy">还有 {list.questions.length - answered} 项未回答，结果只涵盖已选内容。</p>}
-            <div className="flex flex-wrap gap-2">
+          <section className="workspace-panel workspace-section check-report" aria-label="自检结果" aria-live="polite" data-urgent={!!urgent}>
+            <div className="check-report-message">
+              <h2 ref={reportHeading} tabIndex={-1} className="workspace-section-title">{urgent ? "请先暂停风险操作" : "自检下一步"}</h2>
+              <p className="journal-section-heading">{nextStep}</p>
+              {answered < list.questions.length && <p className="workspace-copy">还有 {list.questions.length - answered} 项未回答，结果只涵盖已选内容。</p>}
+            </div>
+            <div className="check-report-actions">
               <button type="button" className="btn btn-sm btn-secondary" onClick={() => {
                 if (!window.speechSynthesis) { toast.error("当前浏览器不支持朗读"); return; }
                 if (window.speechSynthesis.speaking) { window.speechSynthesis.cancel(); return; }
@@ -186,7 +188,7 @@ export default function SelfCheckPage() {
                 整理更多材料 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>
-            <div className="flex flex-wrap gap-x-5 border-t border-border">
+            <div className="check-report-footer">
               <button className="care-text-button" disabled={saving} onClick={() => { setReported(false); showQuestion(0); }}>回看我的回答</button>
               {saved.some(entry => entry.listIndex === active) && <button className="care-text-button" disabled={saving} onClick={() => persist(true)}>
                 <RotateCcw aria-hidden="true" /> 清除本类记录

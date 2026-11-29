@@ -868,12 +868,15 @@
 
 .check-categories {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  width: min(100%, 27rem); gap: .18rem; padding: .22rem; border-radius: .84rem; background: rgb(var(--bg-2));
+  width: min(100%, 34rem); gap: .18rem; padding: .22rem; border-radius: .84rem; background: rgb(var(--bg-2));
 }
 .check-categories .workspace-scenario { min-width: 0; padding-inline: .15rem; font-size: 1rem; min-height: 2.8rem; }
-.check-question { padding-block-end: .45rem; }
-.check-question h2 { max-width: 23em; margin-top: .4rem; font-size: clamp(1.3rem, 1rem + 1.2vw, 1.75rem); font-weight: 650; line-height: 1.48; text-wrap: pretty; }
-.check-answers { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); max-width: 20rem; gap: .6rem; margin-top: .8rem; }
+.check-shell { --site-content-width: 46rem; --page-gap: clamp(1rem, 2.4vw, 1.55rem); }
+.check-sheet, .check-report { width: min(100%, 46rem); }
+.check-sheet { display: grid; gap: 1.15rem; padding: clamp(1.2rem, 2.6vw, 1.85rem); }
+.check-question { padding-block-end: .1rem; }
+.check-question h2 { max-width: 34rem; margin-top: .55rem; font-size: clamp(1.3rem, 1rem + 1.2vw, 1.75rem); font-weight: 650; line-height: 1.48; text-wrap: pretty; }
+.check-answers { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); max-width: 32rem; gap: .65rem; margin-top: 1rem; }
 .check-answers button {
   display: inline-flex; align-items: center; justify-content: center; gap: .3rem;
   min-width: 0; min-height: 3rem; padding: .5rem .45rem;
@@ -881,9 +884,15 @@
 }
 .check-answers button[aria-pressed="true"] { background: var(--desk-selected); color: var(--desk-link); font-weight: 600; }
 .check-answers svg { width: 1.25rem; }
-.check-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem 1rem; border-top: 1px solid var(--desk-line); padding-top: .8rem; }
+.check-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .65rem 1rem; border-top: 1px solid var(--desk-line); padding-top: 1rem; }
 .check-warning { padding: .8rem 1rem; background: var(--care-amber-paper); color: var(--care-amber); border-radius: .65rem; }
-.check-report .btn { min-height: 2.85rem; height: auto; font-size: 1rem; }
+.check-report { display: grid; gap: 1.1rem; }
+.check-report-message { display: grid; gap: .55rem; max-width: 38rem; }
+.check-report-message .journal-section-heading { max-width: 36rem; font-size: clamp(1.2rem, 1.05rem + .55vw, 1.6rem); line-height: 1.52; }
+.check-report-message .workspace-copy { font-size: .98rem; }
+.check-report-actions { display: flex; flex-wrap: wrap; gap: .55rem; }
+.check-report .btn { min-height: 2.8rem; height: auto; font-size: 1rem; }
+.check-report-footer { display: flex; flex-wrap: wrap; gap: .2rem .9rem; border-top: 1px solid var(--desk-line); padding-top: .7rem; }
 .check-report[data-urgent="true"] h2 { color: var(--care-rose-ink); }
 .guide-picker { container-type: inline-size; display: grid; gap: .75rem; }
 .guide-search { display: flex; flex-wrap: wrap; align-items: stretch; gap: .5rem; margin-bottom: .35rem; }
@@ -915,9 +924,8 @@
   color: var(--desk-ink); font-size: 1.02rem; text-align: start;
 }
 .guide-topics button svg { width: .95rem; flex: none; color: var(--desk-muted); }
-.check-sheet { display: grid; gap: 1.1rem; }
-.check-position { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; color: var(--desk-muted); font-variant-numeric: tabular-nums; }
-.check-position progress { flex: 1; min-width: 3rem; max-width: 15rem; height: .3rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; accent-color: var(--desk-accent); }
+.check-position { display: grid; grid-template-columns: auto minmax(7rem, 1fr); align-items: center; gap: .5rem 1rem; color: var(--desk-muted); font-variant-numeric: tabular-nums; }
+.check-position progress { width: 100%; min-width: 3rem; max-width: none; height: .3rem; border: 0; border-radius: 1rem; overflow: hidden; appearance: none; accent-color: var(--desk-accent); }
 .check-position progress::-webkit-progress-bar { background-color: var(--desk-track); }
 .check-position progress::-webkit-progress-value { background-color: var(--desk-accent); border-radius: 1rem; }
 .preferences {
