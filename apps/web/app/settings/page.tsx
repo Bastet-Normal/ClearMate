@@ -199,7 +199,7 @@ export default function SettingsPage() {
                 <fieldset className="theme-picker" aria-labelledby="appearance-label">
                   {APPEARANCES.map((option) => (
                     <label key={option.value}>
-                      <input type="radio" name="appearance" value={option.value} checked={theme === option.value}
+                      <input className="sr-only" type="radio" name="appearance" value={option.value} checked={theme === option.value}
                         onChange={() => setTheme(option.value)} />
                       <span>{option.label}</span>
                     </label>

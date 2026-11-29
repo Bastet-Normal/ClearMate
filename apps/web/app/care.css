@@ -973,7 +973,6 @@
   border-radius: .82rem; background: var(--desk-background);
 }
 .theme-picker label { flex: 1 0 auto; position: relative; text-align: center; }
-.theme-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .theme-picker span {
   display: grid; place-items: center; padding-inline: .78rem; min-height: max(44px, 2.5rem);
   color: var(--desk-muted); border-radius: .66rem; font-size: .94rem;
@@ -994,7 +993,7 @@
 }
 .engine-option:has(:checked) { background: var(--desk-wash); }
 .engine-option input { flex: none; align-self: start; margin-top: .33rem; accent-color: var(--desk-link); }
-.elder-mode .engine-option input { min-height: 0 !important; }
+.elder-mode :is(.engine-option, .theme-picker) input { min-height: 0 !important; }
 .elder-mode .theme-picker span { min-height: 54px; }
 .engine-option strong { font-weight: 550; }
 .clear-workspace {

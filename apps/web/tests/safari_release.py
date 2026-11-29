@@ -12,7 +12,9 @@ def check_site(driver, base):
     wait = WebDriverWait(driver, 20)
 
     def click(xpath):
-        wait.until(expect.element_to_be_clickable((By.XPATH, xpath))).click()
+        element = wait.until(expect.element_to_be_clickable((By.XPATH, xpath)))
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'})", element)
+        element.click()
 
     def visible(selector):
         return wait.until(expect.visibility_of_element_located((By.CSS_SELECTOR, selector)))
@@ -61,7 +63,8 @@ def check_site(driver, base):
     field.send_keys("Safari Test")
     click("//button[normalize-space()='保存资料']")
     wait.until(expect.visibility_of_element_located((By.XPATH, "//*[text()='本机资料已保存']")))
-    click("//label[span[text()='深色']]")
+    wait.until(expect.invisibility_of_element_located((By.CSS_SELECTOR, ".site-notifications [role='status']")))
+    click("//label/span[text()='深色']")
     wait.until(lambda d: d.find_element(By.TAG_NAME, "html").get_attribute("data-theme") == "dark")
     driver.refresh()
     wait.until(lambda d: d.find_element(By.CSS_SELECTOR, "input[value='dark']").is_selected())
