@@ -3,13 +3,14 @@ import sys
 from urllib.parse import urljoin
 
 from selenium import webdriver
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as expect
 from selenium.webdriver.support.ui import WebDriverWait
 
 
 def check_site(driver, base):
-    wait = WebDriverWait(driver, 20)
+    wait = WebDriverWait(driver, 20, ignored_exceptions=(StaleElementReferenceException,))
 
     def click(xpath):
         element = wait.until(expect.element_to_be_clickable((By.XPATH, xpath)))
