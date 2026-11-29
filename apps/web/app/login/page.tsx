@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, Mail, Lock, ShieldCheck, AlertCircle, ArrowRight, Sparkles } from "lucide-react";
+import { Eye, EyeOff, Mail, Lock, AlertCircle, ArrowRight } from "lucide-react";
 import { login } from "@/lib/local-store";
+import { CaseBack } from "@/components/ui/case-back";
 import { FormField, Input } from "@/components/ui/form";
 
 export default function LoginPage() {
@@ -30,106 +31,86 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-4 py-12 page-bg">
-      <div className="w-full max-w-md animate-fade-in-up">
+    <div className="workspace-page">
+      <div className="workspace-shell account-shell">
+        <CaseBack href="/settings">返回设置</CaseBack>
+        <div className="workspace-flow workspace-auth">
+          <header className="workspace-intro"><h1>登录账户</h1></header>
+          <div className="workspace-panel workspace-section space-y-4">
+            {error && (
+              <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-800 p-3.5 animate-shake">
+                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+              </div>
+            )}
 
-        {/* Logo */}
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-600 shadow-xl shadow-brand-500/25">
-            <ShieldCheck className="h-7 w-7 text-white" />
-          </div>
-          <h1 className="text-2xl font-black text-fg-primary">欢迎回来</h1>
-          <p className="mt-1.5 text-sm text-fg-muted">登录 ClearMate 账号</p>
-        </div>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormField label="邮箱地址" htmlFor="email">
+                <Input
+                  id="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={e => setEmail(e.target.value)}
+                  placeholder="your@email.com"
+                  leftIcon={<Mail className="h-4 w-4" />}
+                />
+              </FormField>
 
-        {/* Card */}
-        <div className="card card-elevated rounded-3xl p-8 space-y-5">
+              <FormField label="密码" htmlFor="password">
+                <Input
+                  id="password"
+                  type={showPwd ? "text" : "password"}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="请输入密码"
+                  leftIcon={<Lock className="h-4 w-4" />}
+                  rightSlot={
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd(v => !v)}
+                      aria-label={showPwd ? "隐藏密码" : "显示密码"}
+                      className="auth-password-button pointer-events-auto"
+                    >
+                      {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  }
+                />
+              </FormField>
 
-          {/* Error */}
-          {error && (
-            <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-800 p-3.5 animate-shake">
-              <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
-            </div>
-          )}
+              {/* Submit */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="workspace-primary w-full mt-2"
+              >
+                {loading ? (
+                  <>
+                    <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                    登录中...
+                  </>
+                ) : (
+                  <>
+                    登录
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </form>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <FormField label="邮箱地址" htmlFor="email">
-              <Input
-                id="email"
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={e => setEmail(e.target.value)}
-                placeholder="your@email.com"
-                leftIcon={<Mail className="h-4 w-4" />}
-              />
-            </FormField>
-
-            <FormField label="密码" htmlFor="password">
-              <Input
-                id="password"
-                type={showPwd ? "text" : "password"}
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="请输入密码"
-                leftIcon={<Lock className="h-4 w-4" />}
-                rightSlot={
-                  <button
-                    type="button"
-                    onClick={() => setShowPwd(v => !v)}
-                    aria-label={showPwd ? "隐藏密码" : "显示密码"}
-                    className="text-fg-faint hover:text-fg-secondary transition-colors pointer-events-auto"
-                  >
-                    {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                }
-              />
-            </FormField>
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-lg btn-primary w-full mt-2"
-            >
-              {loading ? (
-                <>
-                  <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                  登录中...
-                </>
-              ) : (
-                <>
-                  登录
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-border" />
-            </div>
-            <div className="relative flex justify-center">
-              <span className="px-3 text-xs text-fg-faint" style={{ background: "rgb(var(--bg-0))" }}>或</span>
-            </div>
+            <p className="workspace-copy auth-links">
+              第一次使用？ <Link href="/register">创建账号</Link>
+            </p>
           </div>
 
-          {/* Register link */}
-          <Link href="/register" className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-border py-2.5 text-sm font-semibold text-fg-secondary hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:hover:bg-brand-950/30 dark:hover:border-brand-700 dark:hover:text-brand-400 transition-all duration-200">
-            <Sparkles className="h-4 w-4" />
-            免费注册账号
-          </Link>
+          {/* Privacy note */}
+          <p className="workspace-copy">
+            也可以直接从首页开始，事情会保存在当前浏览器。
+          </p>
         </div>
-
-        {/* Privacy note */}
-        <p className="mt-5 text-center text-xs text-fg-faint">
-          账号数据保存在您的浏览器本地，不会上传至云端 🔒
-        </p>
       </div>
     </div>
   );

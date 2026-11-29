@@ -1,264 +1,5 @@
-/**
- * 客户端 AI 分析引擎 v2
- *
- * 重构要点：
- * 1. 智能风险评分：上下文降权 + 组合识别 + 给出具体原因
- * 2. 个性化 key_facts：从用户描述抽取金额/时间/对方/平台
- * 3. 动态 suggested_actions：根据风险等级 + 任务类型 + 缺失信息组合
- * 4. 求助渠道库：根据任务类型附上具体号码和链接
- * 5. 维权材料模板：可一键复制
- * 6. 诈骗案例库：基于关键词匹配，附上相似案例
- */
-
-export type RiskLevel = "low" | "medium" | "high" | "critical";
-
-export interface AnalysisResult {
-  summary: string;
-  risk_level: RiskLevel;
-  risk_points: string[];
-  key_facts: string[];
-  assumptions: string[];
-  suggested_actions: string[];
-  questions_to_verify: string[];
-  evidence_checklist: string[];
-  counter_scripts: string[];
-  help_channels: Array<{ name: string; contact: string; desc: string; url?: string }>;
-  templates: Array<{ title: string; content: string }>;
-  scam_steps?: Array<{ step: string; explanation: string }>;
-  similar_cases: Array<{ title: string; pattern: string; advice: string }>;
-  disclaimer: string;
-  _provider?: string;
-  _model?: string;
-  _error?: string;
-}
-
-// ============ 风险关键词库 ============
-
-interface RiskRule {
-  keywords: string[];
-  weight: number;
-  reason: string;
-  // 降权关键词：句子里出现这些词时降权（避免误判）
-  degradeOn?: string[];
-}
-
-const RISK_RULES: RiskRule[] = [
-  {
-    keywords: ["验证码", "短信验证码", "动态码"],
-    weight: 3,
-    reason: "索要验证码是典型诈骗手法，任何机构都不会要求你提供验证码",
-  },
-  {
-    keywords: ["保证金", "押金", "解冻金", "解冻费"],
-    weight: 3,
-    reason: "要求先交保证金/解冻费才能提现或领奖，是刷单诈骗、解冻诈骗的典型特征",
-  },
-  {
-    keywords: ["刷单", "刷信誉", "做任务返现"],
-    weight: 4,
-    reason: "刷单本身违法，且 99% 是诈骗：先返小利让你投入，再以各种理由不退款",
-  },
-  {
-    keywords: ["先转账", "先付款", "预付款"],
-    weight: 2,
-    reason: "要求先转账/付款再提供服务，资金风险高",
-  },
-  {
-    keywords: ["高回报", "稳赚不赔", "零风险", "保本保息"],
-    weight: 3,
-    reason: "承诺高回报+零风险是投资诈骗的核心话术，正规投资都有风险提示",
-  },
-  {
-    keywords: ["内部消息", "内幕", "老师带单", "导师指导"],
-    weight: 3,
-    reason: "声称有内幕消息/老师带单，是杀猪盘、投资诈骗的典型开场",
-  },
-  {
-    keywords: ["客服QQ", "客服微信", "加我微信", "扫码加群"],
-    weight: 3,
-    reason: "要求脱离平台加微信/QQ/扫码进群，是为了规避平台监管，常见于购物诈骗",
-  },
-  {
-    keywords: ["中奖", "免费领", "0元领", "送手机", "送红包"],
-    weight: 2,
-    reason: "中奖/免费领取是诈骗常见诱饵，后续通常要求付运费、交税或提供个人信息",
-  },
-  {
-    keywords: ["点链接", "点击链接", "短链接", "陌生链接"],
-    weight: 2,
-    reason: "要求点击陌生链接，可能是钓鱼网站，会盗取你的账号密码或植入木马",
-  },
-  {
-    keywords: ["身份证", "银行卡号", "密码", "CVV"],
-    weight: 3,
-    reason: "索要身份证号、银行卡号、密码、CVV 等敏感信息，是盗刷诈骗的前兆",
-  },
-  {
-    keywords: ["代付", "帮付", "代下单", "代充值"],
-    weight: 2,
-    reason: "代付/代下单常见于虚假交易诈骗，付款后对方消失",
-  },
-  {
-    keywords: ["花呗套现", "信用卡套现", "白条套现"],
-    weight: 4,
-    reason: "套现本身违法，且几乎所有'帮你套现'都是诈骗：收手续费后拉黑",
-  },
-  {
-    keywords: ["网贷", "贷款", "下款", "放款"],
-    weight: 2,
-    reason: "网贷诈骗套路：声称无抵押秒下款，要求先交工本费/保证金/解冻费",
-  },
-  {
-    keywords: ["冒充公检法", "安全账户", "涉嫌洗钱"],
-    weight: 4,
-    reason: "冒充公检法是高危诈骗：声称你涉嫌犯罪，要求转账到'安全账户'。公检法不会这样做",
-  },
-  {
-    keywords: ["杀猪盘", "交友投资", "恋爱平台"],
-    weight: 4,
-    reason: "杀猪盘：通过恋爱交友建立信任，再诱导投资/赌博，最后血本无归",
-  },
-  {
-    keywords: ["限时", "马上", "立即", "最后机会"],
-    weight: 1,
-    reason: "制造紧迫感是诈骗常用心理战术，让你来不及思考就行动",
-    degradeOn: ["朋友", "家人", "同事"],
-  },
-  {
-    keywords: ["转账", "汇款"],
-    weight: 2,
-    reason: "涉及转账/汇款需高度警惕：确认对方身份、核实事由、保留凭证",
-    degradeOn: ["家人", "父母", "孩子", "配偶"],
-  },
-];
-
-// ============ 上下文降权词 ============
-// 这些词出现时，说明可能是正常场景，对相关关键词降权
-const SAFE_CONTEXT_WORDS = ["朋友", "家人", "父母", "孩子", "配偶", "同事", "同学", "亲戚"];
-
-// ============ 信息抽取 ============
-
-function extractAmount(text: string): string | null {
-  // 匹配"100元"、"1000块钱"、"5000元"、"1万"、"3.5万"
-  const patterns = [
-    /(\d+(?:\.\d+)?)\s*万/,
-    /(\d+(?:\.\d+)?)\s*[块钱]/,
-    /(\d+(?:\.\d+)?)\s*元/,
-    /(\d+(?:,\d{3})*(?:\.\d+)?)\s*[块钱元]/,
-  ];
-  for (const p of patterns) {
-    const m = text.match(p);
-    if (m) {
-      const num = parseFloat(m[1].replace(/,/g, ""));
-      if (m[0].includes("万")) {
-        return `${num}万`;
-      }
-      return `${num}元`;
-    }
-  }
-  return null;
-}
-
-function extractPlatform(text: string): string | null {
-  const platforms = [
-    "淘宝", "天猫", "京东", "拼多多", "闲鱼", "抖音", "快手", "小红书",
-    "微信", "QQ", "支付宝", "美团", "饿了么", "携程", "去哪儿",
-    "58同城", "安居客", "链家", "贝壳", "转转",
-  ];
-  for (const p of platforms) {
-    if (text.includes(p)) return p;
-  }
-  return null;
-}
-
-function extractTime(text: string): string | null {
-  // 简单匹配"昨天""今天""上周""X月X日"
-  const timeWords = ["昨天", "今天", "前天", "上周", "上个月", "去年", "刚才", "刚刚"];
-  for (const t of timeWords) {
-    if (text.includes(t)) return t;
-  }
-  const dateMatch = text.match(/(\d{1,2})月(\d{1,2})日?/);
-  if (dateMatch) return `${dateMatch[1]}月${dateMatch[2]}日`;
-  return null;
-}
-
-function extractContact(text: string): string | null {
-  // 匹配"对方""卖家""客服""公司""商家"
-  const contacts = [
-    { kw: "卖家", label: "卖家" },
-    { kw: "买家", label: "买家" },
-    { kw: "客服", label: "客服" },
-    { kw: "商家", label: "商家" },
-    { kw: "对方", label: "对方" },
-    { kw: "公司", label: "公司" },
-    { kw: "平台", label: "平台" },
-  ];
-  for (const c of contacts) {
-    if (text.includes(c.kw)) return c.label;
-  }
-  return null;
-}
-
-// ============ 风险评分 v2 ============
-
-interface RiskAssessment {
-  score: number;
-  level: RiskLevel;
-  hitRules: RiskRule[];
-}
-
-function assessRisk(text: string): RiskAssessment {
-  let score = 0;
-  const hitRules: RiskRule[] = [];
-
-  // 检查是否有安全上下文词
-  const hasSafeContext = SAFE_CONTEXT_WORDS.some((w) => text.includes(w));
-
-  for (const rule of RISK_RULES) {
-    const hit = rule.keywords.some((kw) => text.includes(kw));
-    if (!hit) continue;
-
-    // 降权逻辑：如果规则配置了 degradeOn 且文本里有降权词，降权
-    let weight = rule.weight;
-    if (rule.degradeOn && hasSafeContext) {
-      weight = Math.max(1, rule.weight - 1);
-    }
-
-    score += weight;
-    hitRules.push(rule);
-  }
-
-  // 组合识别：同时出现"加微信"+"平台外交易"权重 +2
-  if (text.includes("加微信") || text.includes("加QQ")) {
-    if (text.includes("私下") || text.includes("平台外") || text.includes("直接转账")) {
-      score += 2;
-    }
-  }
-
-  // 金额越大风险越高
-  const amount = extractAmount(text);
-  if (amount) {
-    const num = parseFloat(amount);
-    if (amount.includes("万")) {
-      if (num >= 10) score += 2;
-      else if (num >= 1) score += 1;
-    } else if (num >= 5000) {
-      score += 2;
-    } else if (num >= 1000) {
-      score += 1;
-    }
-  }
-
-  // 评分转等级
-  let level: RiskLevel = "low";
-  if (score >= 7) level = "critical";
-  else if (score >= 4) level = "high";
-  else if (score >= 2) level = "medium";
-
-  return { score, level, hitRules };
-}
-
-// ============ 诈骗案例库 ============
+import type { AnalysisResult, RiskLevel } from "@/types";
+import { assessCaseRisk, extractCaseFacts, referencesFor, renewalNextSteps } from "./case-guidance";
 
 interface ScamCase {
   title: string;
@@ -283,7 +24,7 @@ const SCAM_CASES: ScamCase[] = [
   {
     title: "杀猪盘诈骗",
     pattern: "通过交友软件建立恋爱关系，再诱导你到虚假投资平台'赚钱'，最后无法提现",
-    advice: "网上认识的'高富帅''白富美'带你投资，99%是杀猪盘",
+    advice: "对方如果催您到指定平台入金，先停下来，和信任的人核实平台和收款方。",
     matchKeywords: ["杀猪盘", "交友", "投资", "恋爱", "提现"],
   },
   {
@@ -307,7 +48,7 @@ const SCAM_CASES: ScamCase[] = [
   {
     title: "虚假购物诈骗",
     pattern: "在二手平台或社交软件上低价售物，要求私下加微信转账，付款后不发货或拉黑",
-    advice: "不要脱离平台交易，不要私下转账，价格远低于市场价的都是陷阱",
+    advice: "不要脱离平台交易，不要私下转账，价格异常低时，先核实商品和卖家",
     matchKeywords: ["加微信", "私下", "低价", "转账", "不发货"],
   },
   {
@@ -346,7 +87,7 @@ const SCAM_STEPS: Record<string, string[]> = {
     "第2步：对方报出你的身份证号、姓名，让你恐慌",
     "第3步：要求你配合'资金清查'，把钱转入'安全账户'",
     "第4步：同时要求你不准告诉任何人（'案件保密'）",
-    "第5步：你转完钱后才发现根本没这个案件，钱也追不回来",
+    "第5步：一旦转出资金，立即报警，并联系银行或支付平台",
   ],
   "贷款解冻诈骗": [
     "第1步：在网上搜索贷款，填写个人信息申请",
@@ -391,66 +132,45 @@ interface Template {
   content: string;
 }
 
-function getTemplates(taskType: string, title: string, description: string): Template[] {
+function getTemplates(taskType: string, description: string, urgent: boolean): Template[] {
   const templates: Template[] = [];
 
   // 通用模板
   if (taskType === "refund_request" || taskType === "complaint") {
     templates.push({
-      title: "投诉信模板",
+      title: "平台客服沟通稿",
+      content: `客服您好，我希望处理以下订单的售后问题。
+商家及平台：[商家名称/平台名称]
+订单号：[订单号]
+购买或签收时间：[日期]
+情况说明：[请填写确认过的事实]
+我的诉求：[退款、换货、补发或其他具体要求]
+随附材料：[订单、付款、商品照片、沟通记录]
+请告知处理方式，并提供工单编号或书面答复。`,
+    }, {
+      title: "消费投诉材料草稿",
       content: `投诉人：[你的姓名]
 联系方式：[手机号]
-被投诉方：[商家名称/平台名称]
-投诉时间：${new Date().toLocaleDateString("zh-CN")}
-
-投诉事由：
-${description || "[详细描述事件经过，包括时间、地点、金额、对方承诺等]"}
-
-投诉请求：
-1. 要求被投诉方退还/赔偿 [金额] 元
-2. 要求被投诉方书面道歉
-3. 保留追究法律责任的权利
-
-证据清单：
-1. 订单截图/支付凭证
-2. 商品照片/聊天记录
-3. 商家承诺截图
-
-本人保证以上所述属实，请贵部门依法处理。
-
-投诉人签名：________
-日期：${new Date().toLocaleDateString("zh-CN")}`,
-    });
-
-    templates.push({
-      title: "退款申请话术",
-      content: `客服你好，我在 [日期] 于 [平台/店铺] 购买了 [商品名称]，订单号 [订单号]。
-
-现申请退款，原因如下：
-${description || "[说明退款原因]"}
-
-根据《消费者权益保护法》第二十五条，我有权自收到商品之日起七日内退货。
-
-请贵方在 3 个工作日内处理，否则我将：
-1. 向 12315 投诉
-2. 向支付平台申请拒付
-3. 通过法律途径维权
-
-期待你的积极处理。`,
+通讯地址：[通讯地址]
+被投诉方：[商家名称]
+被投诉方地址：[商家地址]
+消费经过：[按时间整理购买、收货与协商事实]
+具体诉求：[填写希望解决的问题和金额（如有）]
+证据目录：[付款凭证、订单详情、照片、平台工单等]
+请核实以上内容并协助处理。`,
     });
   }
 
-  if (taskType === "scam_check") {
+  if (taskType === "scam_check" && urgent) {
     templates.push({
-      title: "报警描述模板",
-      content: `报警时间：${new Date().toLocaleString("zh-CN")}
+      title: "核实与报案材料草稿",
+      content: `事发时间：[日期]
 报警人：[你的姓名]
 联系电话：[手机号]
 
-被骗经过：
-${description || "[详细描述被骗经过]"}
+事件经过：[填写已经确认的事实与时间]
 
-损失金额：[金额] 元
+损失金额：[仅填写已核实的实际损失]
 对方账号：[对方银行卡/支付宝/微信账号]
 对方联系方式：[对方手机号/QQ/微信]
 
@@ -459,50 +179,32 @@ ${description || "[详细描述被骗经过]"}
 2. 转账凭证
 3. 对方账号信息
 
-请公安机关依法立案侦查，挽回损失。`,
+请协助核实上述情况。`,
     });
   }
 
   if (taskType === "subscription_cancel") {
     templates.push({
-      title: "取消订阅申请",
-      content: `致 [服务提供商名称]：
-
-我是贵公司 [服务名称] 的用户，账号 [你的账号]。
-
-现正式申请：
-1. 立即取消我的订阅
-2. 停止自动续费
-3. 退还 [未使用期限] 的费用
-
-根据《网络交易监督管理办法》第十八条，经营者采取自动展期方式提供服务的，应当以显著方式提请消费者注意。
-
-若贵公司在 3 个工作日内未处理，我将向 12315 和工信部投诉。
-
-申请人：[你的姓名]
-联系方式：[手机号]
-日期：${new Date().toLocaleDateString("zh-CN")}`,
+      title: "取消续费与扣款处理草稿",
+      content: `您好，我希望核对并关闭 [服务名称] 的自动续费。
+支付方式与扣款方：[支付方式/服务商]
+扣款日期和金额：[日期] / [金额]
+订单或工单编号：[订单号]
+续费提醒情况：[填写收到的提醒或尚待核实]
+我的诉求：[确认关闭续费。如需退款，请写明希望处理的扣款和原因]
+请确认关闭状态，并提供书面答复。`,
     });
   }
 
   if (taskType === "document_review" || taskType === "bill_check") {
     templates.push({
-      title: "质疑函模板",
-      content: `致 [对方公司名称]：
+      title: "费用或条款询问稿",
+      content: `您好，我想核对这份账单或合同。
+有疑问的地方：[页码、条款或费用名称]
+原文写的是：[贴上相关一行]
+我想确认：[填写想问的问题]
 
-关于 [合同编号/账单编号] 项下的 [合同/账单]，本人有以下疑问：
-
-1. [条款X] 的具体含义？
-2. [费用项] 的计算依据？
-3. [条款Y] 是否属于不公平格式条款？
-
-根据《民法典》第四百九十六条，提供格式条款的一方应当采取合理的方式提示对方注意免除或者减轻其责任等与对方有重大利害关系的条款。
-
-请在 5 个工作日内书面回复，否则本人保留向市场监管部门投诉的权利。
-
-质疑人：[你的姓名]
-联系方式：[手机号]
-日期：${new Date().toLocaleDateString("zh-CN")}`,
+请指出对应的收费明细或约定，并把解释用文字发给我，方便核对。`,
     });
   }
 
@@ -530,16 +232,13 @@ ${description || "[详细描述你遇到的问题]"}
 
 // ============ 求助渠道 ============
 
-function getHelpChannels(taskType: string, riskLevel: RiskLevel) {
+function getHelpChannels(taskType: string, urgent: boolean, alreadyPaid: boolean) {
   const channels: Array<{ name: string; contact: string; desc: string; url?: string }> = [];
 
-  // 高风险场景附上紧急渠道
-  if (riskLevel === "high" || riskLevel === "critical") {
-    channels.push(
-      { name: "反诈中心", contact: "96110", desc: "全国反诈预警专线，接到疑似诈骗电话/短信时拨打" },
-      { name: "报警", contact: "110", desc: "已经被骗、有经济损失时立即报警" },
-      { name: "网络违法犯罪举报", contact: "12377", desc: "举报网络诈骗、网络赌博等违法网站", url: "https://www.12377.cn" }
-    );
+  if (urgent) {
+    const police = { name: "报警", contact: "110", desc: "已经发生疑似诈骗或资金损失时，尽快联系警方。" };
+    const warning = { name: "反诈咨询", contact: "96110", desc: "通过当地反诈渠道核实可疑来电或消息。" };
+    channels.push(...(alreadyPaid ? [police, warning] : [warning, police]));
   }
 
   // 根据任务类型追加专业渠道
@@ -548,13 +247,11 @@ function getHelpChannels(taskType: string, riskLevel: RiskLevel) {
     case "complaint":
     case "shopping_risk":
       channels.push(
-        { name: "消费者投诉热线", contact: "12315", desc: "消费纠纷、商品质量问题、虚假宣传投诉", url: "https://www.12315.cn" },
-        { name: "黑猫投诉", contact: "tousu.sina.com.cn", desc: "第三方投诉平台，曝光商家不作为", url: "https://tousu.sina.com.cn" }
+        { name: "全国 12315 平台", contact: "12315", desc: "按具体消费纠纷准备投诉材料；涉嫌违法线索可按平台指引举报。", url: "https://www.12315.cn" }
       );
       break;
     case "subscription_cancel":
       channels.push(
-        { name: "工信部申诉", contact: "12300", desc: "运营商乱扣费、增值业务不明扣款投诉", url: "https://yhssglxt.miit.gov.cn" },
         { name: "消费者投诉热线", contact: "12315", desc: "消费纠纷投诉", url: "https://www.12315.cn" }
       );
       break;
@@ -587,32 +284,6 @@ function getHelpChannels(taskType: string, riskLevel: RiskLevel) {
   });
 }
 
-// ============ 个性化 key_facts 抽取 ============
-
-function extractKeyFacts(title: string, description: string, taskType: string): string[] {
-  const text = `${title} ${description}`;
-  const facts: string[] = [];
-
-  const amount = extractAmount(text);
-  if (amount) facts.push(`涉及金额：${amount}`);
-
-  const platform = extractPlatform(text);
-  if (platform) facts.push(`涉及平台：${platform}`);
-
-  const time = extractTime(text);
-  if (time) facts.push(`发生时间：${time}`);
-
-  const contact = extractContact(text);
-  if (contact) facts.push(`涉及对象：${contact}`);
-
-  if (description && description.length > 10) {
-    const snippet = description.trim().replace(/\n/g, " ").slice(0, 150);
-    facts.push(`用户描述：${snippet}`);
-  }
-
-  return facts;
-}
-
 // ============ 动态生成待核实问题 ============
 
 function generateQuestions(taskType: string, description: string): string[] {
@@ -633,13 +304,13 @@ function generateQuestions(taskType: string, description: string): string[] {
       questions.push("对方身份是否可核实？", "是否要求提前付款或提供敏感信息？");
       break;
     case "refund_request":
-      questions.push("退款窗口是否还在有效期内？", "商家是否有7天无理由退货承诺？");
+      questions.push("在哪个平台购买，何时签收？", "是质量、履约还是无理由退货？商品是否属于定制等例外？");
       break;
     case "subscription_cancel":
-      questions.push("自动续费是如何开通的？", "取消后是否有违约金？");
+      questions.push("扣款方、支付方式与扣款日期分别是什么？", "是否收到签约和续费提醒？是否已有取消确认？");
       break;
     case "document_review":
-      questions.push("合同对方是否可靠？", "是否有不公平条款需要协商？");
+      questions.push("有疑问的是哪笔费用，或哪一条约定？", "账单上的金额、日期或合同约定，与当时说好的一致吗？");
       break;
     case "bill_check":
       questions.push("是否有重复扣款？", "是否有自动续费项目？");
@@ -656,14 +327,12 @@ function generateEvidenceChecklist(taskType: string, description: string): strin
   const text = description || "";
 
   // 通用
-  checklist.push("截图保存所有相关页面和聊天记录");
-  checklist.push("保留所有转账/支付凭证截图");
+
 
   switch (taskType) {
     case "scam_check":
       checklist.push("保存可疑短信/邮件原文截图（含发件人号码/地址）");
-      checklist.push("截图对方提供的链接、二维码、APP下载页面");
-      checklist.push("录音电话沟通内容（如已通话）");
+      checklist.push("如有来电，记下对方号码和来电时间");
       if (text.includes("转账") || text.includes("付款")) checklist.push("保留转账记录和对方收款账户信息");
       break;
     case "refund_request":
@@ -674,9 +343,8 @@ function generateEvidenceChecklist(taskType: string, description: string): strin
       if (text.includes("假") || text.includes("不符")) checklist.push("对比截图：商品详情页 vs 收到实物");
       break;
     case "document_review":
-      checklist.push("保留合同/文件原件（拍照或扫描）");
-      checklist.push("标注不理解或认为不公平的条款位置");
-      checklist.push("保存签署前的版本（如有修改）");
+      checklist.push("保存完整账单或合同，同时标出想问的那一行");
+      checklist.push("留好相关报价、订单约定和对方的书面解释");
       break;
     case "subscription_cancel":
       checklist.push("截图订阅开通页面和扣费记录");
@@ -687,7 +355,7 @@ function generateEvidenceChecklist(taskType: string, description: string): strin
       checklist.push("标记不明扣款项并截图");
       break;
   }
-  return checklist;
+  return checklist.length ? checklist : ["能说明经过的订单、付款记录或双方的回复"];
 }
 
 // ============ 反套路话术 ============
@@ -699,28 +367,25 @@ function generateCounterScripts(taskType: string, riskLevel: RiskLevel, descript
   switch (taskType) {
     case "scam_check":
       if (riskLevel === "high" || riskLevel === "critical") {
-        scripts.push("我不会转账，请你通过官方渠道证明身份");
-        scripts.push("我需要和家人确认后再决定，请不要催我");
-        scripts.push("正规机构不会要求先交费，我不会付款");
+        scripts.push("联系官方客服时可以说：“有人以你们的名义联系我，请帮我查一下账户里有没有这项业务。”");
       }
-      scripts.push("请提供你的工号和公司名称，我会去官方渠道核实");
-      scripts.push("我不会提供验证码、银行卡号或密码");
+      scripts.push("给家人说明时可以说：“有人催我处理一件事。你能陪我一起，从平常用的官方应用里核实一下吗？”");
       break;
     case "refund_request":
     case "complaint":
-      scripts.push("根据《消费者权益保护法》第25条，我有权7天无理由退货");
-      scripts.push("如果3个工作日内不处理，我将向12315投诉");
-      scripts.push("商品与描述严重不符，这属于虚假宣传，我要求全额退款");
-      if (text.includes("不退") || text.includes("拒绝")) scripts.push("你的拒绝理由不成立，我已保留完整证据，包括聊天记录和商品照片");
+      scripts.push("您好，我想处理这笔订单的售后。请告诉我接下来怎么申请，需要提供什么。");
+      scripts.push("请告知预计回复时间和工单编号，我会保留相关处理记录。");
+      scripts.push("如订单描述与实物不一致，我会附上对比材料，请核对后提供售后方案。");
+      if (text.includes("不退") || text.includes("拒绝")) scripts.push("请说明拒绝售后的理由和对应规则，我会一并记录。");
       break;
     case "document_review":
-      scripts.push("这个条款我无法理解，请用通俗语言解释");
-      scripts.push("根据《民法典》第496条，格式条款应显著提示，否则可主张不成为合同内容");
-      scripts.push("我要求删除/修改第X条，否则不予签署");
+    case "bill_check":
+      scripts.push("您好，我想核对这份材料里的一项费用或约定。请帮我指出对应的明细，并把计算方式或条款含义写给我。");
+      scripts.push("我还有一个地方没看明白，可以用具体的金额或日期举个例子吗？");
       break;
     case "subscription_cancel":
-      scripts.push("根据《网络交易监督管理办法》第18条，自动续费应以显著方式提醒，我要求立即取消");
-      scripts.push("我不知情的情况下被续费，要求退还扣款");
+      scripts.push("您好，我想关闭自动续费。请告诉我在哪里取消，取消后还会不会扣钱。");
+      scripts.push("请提供本次续费提醒和扣款记录，并说明可否申请退款。");
       break;
     default:
       scripts.push("我需要时间考虑，请不要催促");
@@ -737,45 +402,33 @@ export function analyzeTask(
   description: string
 ): AnalysisResult {
   const text = `${title} ${description}`;
-  const assessment = assessRisk(text);
+  const assessment = assessCaseRisk(description);
   const riskLevel = assessment.level;
+  const riskPoints = assessment.evidence.map((entry) => entry.reason);
+  const extractedFacts = extractCaseFacts(description);
+  const keyFacts = extractedFacts.map((entry) => `${entry.label}：${entry.value}`);
 
-  // 风险点：从命中的规则里生成
-  const riskPoints = assessment.hitRules.map((r) => r.reason);
-  if (riskPoints.length === 0) {
-    riskPoints.push("未发现明显风险关键词，但请保持警惕");
-  }
-
-  // 关键事实：个性化抽取
-  const keyFacts = extractKeyFacts(title, description, taskType);
-
-  // 建议行动：根据风险等级 + 任务类型动态组合
   const actions: string[] = [];
-  if (riskLevel === "critical") {
-    actions.push("🚨 极高风险！立即停止任何转账、付款、提供敏感信息的操作");
-    actions.push("📞 拨打 96110（反诈中心）或 110（报警）");
-  } else if (riskLevel === "high") {
-    actions.push("⚠️ 高风险！不要轻易转账或提供验证码");
-    actions.push("🔍 通过官方渠道核实对方身份");
+  if (assessment.urgent) {
+    if (assessment.alreadyPaid) {
+      actions.push("停止与对方联系。在中国大陆，如怀疑已转账被骗，请立即拨打 110 报警。");
+      actions.push("通过官方客服立即联系银行或支付平台，说明转账时间和交易单号，请求协助止付。");
+    } else {
+      actions.push("先暂停转账、付款和提供验证码，用原平台的官方入口核实对方身份。");
+    }
   } else if (riskLevel === "medium") {
-    actions.push("⚡ 存在一定风险，建议谨慎处理");
-  } else {
-    actions.push("✅ 暂未发现明显风险，但仍建议保持警惕");
+    actions.push("先通过原平台或官方应用核实消息来源，核实前暂停相关操作。");
   }
 
   // 根据任务类型追加具体建议
   const taskSpecificActions: Record<string, string[]> = {
-    scam_check: ["保留所有聊天记录、转账凭证作为证据", "将可疑信息转发给家人确认"],
-    refund_request: ["先通过平台官方渠道申请退款", "若平台拒绝，向 12315 投诉"],
+    scam_check: assessment.urgent
+      ? ["保存聊天记录、对方账号和已有的付款凭证。"]
+      : ["先停下来，打开您平时用的官方应用核实消息。", "保存聊天记录。有转账的话，也存下付款凭证。"],
+    refund_request: ["打开购物平台，找到您想退的那笔订单。", "看一眼签收日期，在订单里点售后，写清楚为什么想退。", "保存订单和商家回复。协商未果时，再核对受理条件并准备投诉材料。"],
     complaint: ["整理事件经过和时间线", "收集相关证据（截图、录音、合同等）"],
-    subscription_cancel: [
-      "查看订阅服务的取消政策",
-      "通过官方渠道申请取消",
-      "检查是否还有其他关联的自动续费",
-      "确认取消后是否还有违约金",
-      "截图取消操作和确认信息",
-    ],
-    document_review: ["重点关注金额、日期、违约条款", "对模糊条款要求对方书面澄清"],
+    subscription_cancel: renewalNextSteps(description),
+    document_review: ["先圈出账单或合同里看不懂的那一行。", "核对金额、日期和违约条款。请对方把解释写下来，留一份记录。"],
     bill_check: ["逐项核对账单明细", "标记不明扣款项并联系扣款方"],
     shopping_risk: ["查看商品评价是否真实", "对比其他平台价格"],
     general_life_issue: ["明确问题的核心诉求", "评估可行的解决渠道"],
@@ -792,36 +445,30 @@ export function analyzeTask(
   const counterScripts = generateCounterScripts(taskType, riskLevel, description);
 
   // 求助渠道
-  const helpChannels = getHelpChannels(taskType, riskLevel);
+  const helpChannels = getHelpChannels(taskType, assessment.urgent, assessment.alreadyPaid);
 
   // 维权材料模板
-  const templates = getTemplates(taskType, title, description);
+  const templates = getTemplates(taskType, description, assessment.urgent);
 
   // 相似案例
-  const similarCases = findSimilarCases(text);
+  const similarCases = taskType === "scam_check" && assessment.evidence.length ? findSimilarCases(text) : [];
 
-  // 摘要
-  const levelText = {
-    low: "低风险",
-    medium: "中风险",
-    high: "高风险",
-    critical: "极高风险",
-  }[riskLevel];
-
-  const summary = `${title} — 分析结果：${levelText}。${
-    assessment.hitRules.length > 0
-      ? `发现 ${assessment.hitRules.length} 个风险信号。`
-      : "未发现明显风险信号。"
-  }${
-    similarCases.length > 0
-      ? ` 匹配到 ${similarCases.length} 个相似案例。`
-      : ""
-  }`;
+  const summary = assessment.urgent
+    ? (assessment.alreadyPaid ? "可能已经发生资金损失，请尽快联系支付机构和警方。" : "先暂停操作，核实对方身份和要求。")
+    : riskPoints.length
+      ? "发现需要核实的风险信号。"
+      : assessment.assessment === "insufficient"
+        ? "需要补充事件经过，才能判断应如何处理。"
+        : "已整理待核实信息与下一步行动。";
 
   return {
     summary,
     risk_level: riskLevel,
     risk_points: riskPoints,
+    assessment: assessment.assessment,
+    evidence: assessment.evidence,
+    extracted_facts: extractedFacts,
+    references: referencesFor(taskType),
     key_facts: keyFacts,
     assumptions: ["假设用户提交的内容真实完整", "假设未涉及未提及的关联交易"],
     suggested_actions: actions,
@@ -840,6 +487,6 @@ export function analyzeTask(
       steps: SCAM_STEPS[c.title] || [],
     })),
     disclaimer:
-      "本分析由 AI 自动生成，仅供参考，不构成法律、金融或医疗建议。涉及重大决策请咨询专业人士。",
+      "本地规则建议仅供参考。请核对原始材料与渠道要求，再决定是否提交。",
   };
 }

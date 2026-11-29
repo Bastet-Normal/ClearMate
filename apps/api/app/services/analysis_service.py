@@ -6,12 +6,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.analysis import Analysis
 from app.models.task import Task
 from app.services.llm import AnalysisResult as LLMAnalysisResult
-from app.services.llm import LLMClient
+from app.services.llm import LLMClient, LLMResponse
 from app.services.llm.prompts import build_messages
 
 
 class AnalysisProviderError(RuntimeError):
     """Raised when the configured model provider cannot complete an analysis."""
+
+
+async def analyze_content(
+    llm: LLMClient, task_type: str, title: str, description: str
+) -> tuple[LLMResponse, LLMAnalysisResult]:
+    messages = build_messages(task_type, title, description)
+    try:
+        response = await llm.chat(messages)
+    except Exception as exc:
+        raise AnalysisProviderError("模型服务暂时不可用") from exc
+    if response.parsed is None:
+        raise AnalysisProviderError("模型未返回可用的结构化结果")
+    return response, response.parsed
 
 
 class AnalysisService:
@@ -20,39 +33,18 @@ class AnalysisService:
         self.llm = llm_client
 
     async def analyze_task(self, task: Task) -> Analysis:
-        """对指定任务执行一次 AI 分析。
-
-        步骤：
-        1. 根据 task_type 构造 prompt 消息
-        2. 调用 LLM 得到结构化结果
-        3. 落库 analyses 表
-        4. 同步更新 task.risk_level / task.status
-        """
-        messages = build_messages(task.task_type, task.title, task.description)
+        """Run an analysis and persist its result and updated task state."""
         task.status = "analyzing"
         await self.db.commit()
 
         try:
-            resp = await self.llm.chat(messages)
-        except Exception as exc:
+            resp, result = await analyze_content(
+                self.llm, task.task_type, task.title, task.description
+            )
+        except AnalysisProviderError:
             task.status = "failed"
             await self.db.commit()
-            raise AnalysisProviderError("模型服务暂时不可用") from exc
-        result: LLMAnalysisResult = resp.parsed or LLMAnalysisResult(
-            summary=resp.content[:500] if resp.content else "无内容",
-            risk_level="medium",
-            risk_points=[],
-            key_facts=[],
-            assumptions=[],
-            suggested_actions=[],
-            questions_to_verify=[],
-            evidence_checklist=[],
-            counter_scripts=[],
-            help_channels=[],
-            templates=[],
-            similar_cases=[],
-            disclaimer="本分析仅供参考，不构成法律、金融或医疗建议。",
-        )
+            raise
 
         analysis = Analysis(
             task_id=task.id,

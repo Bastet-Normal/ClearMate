@@ -14,6 +14,9 @@ export type LLMMode = "local" | "gemini-oauth" | "gemini-key" | "api";
 
 const STORAGE_KEY = "cm_llm_mode";
 const API_URL_KEY = "cm_api_url";
+const API_TOKEN_KEY = "cm_api_token";
+const API_TOKEN_URL_KEY = "cm_api_token_url";
+const DEFAULT_API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const GEMINI_KEY_STORAGE = "cm_custom_gemini_key";
 
 function readItem(key: string): string | null {
@@ -52,19 +55,21 @@ export function setLLMMode(mode: LLMMode) {
 }
 
 export function getApiUrl(): string {
-  if (typeof window === "undefined") return "";
   const stored = readItem(API_URL_KEY);
-  if (!stored) return "http://localhost:8000";
+  if (!stored) return normalizeApiUrl(DEFAULT_API_URL);
   try {
     return normalizeApiUrl(stored);
   } catch {
     removeItem(API_URL_KEY);
-    return "http://localhost:8000";
+    return normalizeApiUrl(DEFAULT_API_URL);
   }
 }
 
 export function setApiUrl(url: string) {
-  writeItem(API_URL_KEY, normalizeApiUrl(url));
+  const normalized = normalizeApiUrl(url);
+  const previous = getApiUrl();
+  writeItem(API_URL_KEY, normalized);
+  if (normalized !== previous) clearApiSession();
 }
 
 export function normalizeApiUrl(value: string): string {
@@ -74,7 +79,7 @@ export function normalizeApiUrl(value: string): string {
   } catch {
     throw new Error("请输入有效的后端地址");
   }
-  const localHosts = new Set(["localhost", "127.0.0.1", "::1"]);
+  const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && localHosts.has(url.hostname))) {
     throw new Error("远程后端必须使用 HTTPS；HTTP 仅允许本机地址");
   }
@@ -82,6 +87,26 @@ export function normalizeApiUrl(value: string): string {
     throw new Error("后端地址不能包含账号、查询参数或片段");
   }
   return url.toString().replace(/\/$/, "");
+}
+
+export function getApiToken(): string | null {
+  return readItem(API_TOKEN_URL_KEY) === getApiUrl() ? readItem(API_TOKEN_KEY) : null;
+}
+
+export function setApiToken(token: string) {
+  writeItem(API_TOKEN_URL_KEY, getApiUrl());
+  writeItem(API_TOKEN_KEY, token);
+}
+
+export function clearApiSession() {
+  const token = readItem(API_TOKEN_KEY);
+  if (token && token === readItem("cm_token")) {
+    removeItem("cm_token");
+    removeItem("cm_user");
+  }
+  removeItem(API_TOKEN_KEY);
+  removeItem(API_TOKEN_URL_KEY);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("cm:auth-change"));
 }
 
 export function isApiMode(): boolean {

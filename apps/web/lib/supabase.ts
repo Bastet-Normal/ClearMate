@@ -2,7 +2,7 @@
  * Supabase 客户端 — 纯前端直连（anon key 公开，靠 RLS 保护）
  *
  * 仅用于「账号托管」：注册/登录/登出/会话恢复走 Supabase Auth。
- * 任务与诊断数据仍存浏览器本地（localStorage）。
+ * 事项与分析数据仍保存在设备工作区（IndexedDB）。
  *
  * 运营方在 apps/web/.env.local 配置：
  *   NEXT_PUBLIC_SUPABASE_URL=https://xxx.supabase.co

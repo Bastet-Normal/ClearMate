@@ -1,330 +1,389 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import {
-  ChevronLeft, Volume2, VolumeX, RefreshCw, Archive,
-  CheckCircle2, Trash2, Pencil, Save, X as XIcon, Loader2
-} from "lucide-react";
-import {
-  getTask, updateTask, deleteTask, getLatestAnalysis, saveAnalysis,
-} from "@/lib/local-store";
-import { safeGetItem } from "@/lib/client-storage";
-import { useRequireAuth } from "@/lib/use-require-auth";
-import { unifiedAnalyze }    from "@/lib/unified-analyze";
-import { analyzeWithProgress } from "@/lib/analyze-progress";
-import { autoFillTemplate }  from "@/lib/template-filler";
-import { useToast }          from "@/components/ui/toast";
-import { useConfirm }        from "@/components/ui/confirm";
+import { Suspense, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { useRouter, useSearchParams } from "next/navigation";
+import { CalendarPlus, Download, FileText, History, Paperclip, Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { AnalysisResultView } from "@/components/features/analysis-result";
-import { ThinkingSteps }     from "@/components/ui/thinking-steps";
-import { EmptyState }        from "@/components/ui/empty-state";
-import { Badge } from "@/components/ui/badge";
-import { RiskBadge } from "@/components/ui/risk-badge";
-import { cn } from "@/lib/utils";
-import { getTypeMeta, getStatusMeta, getProviderMeta, RISK_META } from "@/lib/meta";
-import type { Task, AnalysisResult } from "@/types";
+import { VoiceInput } from "@/components/features/voice-input";
+import { CaseFactsEditor } from "@/components/features/case-facts";
+import { useCaseAnalysis } from "@/components/features/use-case-analysis";
+import { CaseBack } from "@/components/ui/case-back";
+import { useConfirm } from "@/components/ui/confirm";
+import { useToast } from "@/components/ui/toast";
+import { ThinkingSteps } from "@/components/ui/thinking-steps";
+import { addTaskEvent, deleteTask, getTaskRecord, saveAnalysis, setTaskActionDone, updateTask, workspaceScope } from "@/lib/local-store";
+import { getStatusMeta, getTypeMeta } from "@/lib/meta";
+import { EMPTY_FACTS, MAX_CASE_EVIDENCE } from "@/lib/workspace-schema";
+import { downloadFollowUp } from "@/lib/follow-up-calendar";
+import { openImage } from "@/lib/read-case-image";
+import { imageEvidence, readCaseDocument } from "@/lib/document-text";
+import { downloadBackup } from "@/lib/workspace-backup";
+import { formatCaseDay, getLocalDate } from "@/lib/utils";
+import type { AnalysisResult, CaseEvidence, Task } from "@/types";
 
-const RISK_LEVEL_TEXT: Record<string, string> = { critical: "极高风险", high: "高风险", medium: "中风险", low: "低风险" };
-const RISK_SHORT_TEXT: Record<string, string> = { critical: "极高", high: "高", medium: "中", low: "低" };
+const PROGRESS_NOTES: Partial<Record<Task["task_type"], string[]>> = {
+  refund_request: ["已提交售后申请", "退件已经寄回", "已经收到退款"],
+  subscription_cancel: ["已关闭自动续费", "已申请退回扣款", "已经收到退款"],
+  scam_check: ["已通过官方渠道核实", "已联系银行或支付平台", "已向警方反映"],
+  document_review: ["已标出有疑问的地方", "已收到书面说明"],
+  bill_check: ["已核对扣款记录", "已收到费用明细"],
+};
+const FOLLOW_UP: Task["status"][] = ["waiting_confirmation", "in_progress", "waiting_response", "completed", "archived"];
 
-function formatAnalysisAsText(a: AnalysisResult): string {
-  const lines: string[] = [];
-  lines.push(`【ClearMate 分析报告】\n`);
-  lines.push(`【风险等级】${RISK_LEVEL_TEXT[a.risk_level] ?? a.risk_level}`);
-  lines.push(`【总结】${a.summary}`);
-  if (a.risk_points?.length)       { lines.push("\n【风险点】"); a.risk_points.forEach(p => lines.push(`  - ${p}`)); }
-  if (a.suggested_actions?.length) { lines.push("\n【建议行动】"); a.suggested_actions.forEach((p,i) => lines.push(`  ${i+1}. ${p}`)); }
-  if (a.help_channels?.length)     { lines.push("\n【求助渠道】"); a.help_channels.forEach(c => lines.push(`  - ${c.name}：${c.contact}`)); }
-  if (a.templates?.length)         { lines.push("\n【维权模板】"); a.templates.forEach(t => { lines.push(`\n--- ${t.title} ---`); lines.push(autoFillTemplate(t.content, "")); }); }
-  if (a.disclaimer)                lines.push(`\n⚖️ ${a.disclaimer}`);
-  return lines.join("\n");
+function EvidenceFile({ file }: { file: CaseEvidence }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="rounded-xl border border-border p-3 text-sm" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer break-all font-semibold">{file.name}</summary>
+      {open && <>
+        {file.type === "image" && file.preview && <Image src={file.preview} alt={file.name} width={800} height={600}
+          className="mt-3 h-auto max-h-96 w-auto max-w-full object-contain" unoptimized />}
+        {file.text && <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words pt-2">{file.text}</p>}
+        {(file.original || file.preview) && <a href={file.original || file.preview} download={file.name} className="care-text-button">
+          <Download aria-hidden="true" /> 下载原文件
+        </a>}
+      </>}
+    </details>
+  );
 }
 
-function TaskDetailContent() {
-  useRequireAuth();
-  const router       = useRouter();
-  const searchParams = useSearchParams();
-  const taskId       = searchParams.get("id") || "";
-
-  const [task,         setTask]         = useState<Task | null>(null);
-  const [analysis,     setAnalysis]     = useState<AnalysisResult | null>(null);
-  const [analysisTime, setAnalysisTime] = useState("");
-  const [provider,     setProvider]     = useState("");
-  const [loading,      setLoading]      = useState(true);
-  const [analyzing,    setAnalyzing]    = useState(false);
-  const [progress,     setProgress]     = useState("");
-  const [progressPct,  setProgressPct]  = useState(0);
-  const [error,        setError]        = useState("");
-  const [editing,      setEditing]      = useState(false);
-  const [editTitle,    setEditTitle]    = useState("");
-  const [editDesc,     setEditDesc]     = useState("");
-  const [isPlaying,    setIsPlaying]    = useState(false);
-  const [elderAlert,   setElderAlert]   = useState(false);
-  const [isElder,      setIsElder]      = useState(false);
-  const { toast }  = useToast();
-  const confirm2   = useConfirm();
-
-  useEffect(() => () => { window.speechSynthesis?.cancel(); }, []);
+function TaskDetail() {
+  const params = useSearchParams();
+  const id = params.get("id") || "";
+  const initialView = params.get("view") === "journal" ? "journal" : "advice";
+  const router = useRouter();
+  const confirm = useConfirm();
+  const { toast } = useToast();
+  const analyze = useCaseAnalysis();
+  const [task, setTask] = useState<Task | null>(null);
+  const [result, setResult] = useState<AnalysisResult>();
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [error, setError] = useState("");
+  const [draft, setDraft] = useState<Task>();
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [view, setView] = useState<"advice" | "journal">("advice");
+  const [listening, setListening] = useState(false);
+  const [entryMode, setEntryMode] = useState<"closed" | "choose" | "type">("closed");
+  const writing = entryMode !== "closed";
+  const [eventDate, setEventDate] = useState("");
+  const [eventNote, setEventNote] = useState("");
+  const [attachments, setAttachments] = useState<CaseEvidence[]>([]);
+  const [readingFiles, setReadingFiles] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const filePicker = useRef<HTMLInputElement>(null);
+  const generation = useRef(0);
 
   useEffect(() => {
-    // 一次性读取老人模式到 state，避免 render 期读 localStorage
-    const elderPref = safeGetItem("cm_elder_mode") === "elder";
-    setIsElder(elderPref);
+    let version = 0;
+    const invalidate = () => { generation.current++; };
+    const load = () => {
+      const request = ++version;
+      setLoading(true);
+      setDraft(undefined);
+      setEntryMode("closed");
+      setListening(false);
+      setEventNote("");
+      setEventDate("");
+      invalidate();
+      setAttachments([]);
+      setReadingFiles(false);
+      setFileError("");
+      setView(initialView);
+      setError("");
+      getTaskRecord(id).then((data) => {
+        if (request !== version) return;
+        setTask(data?.task ?? null);
+        setDrafts(data?.task.drafts ?? {});
+        setResult(data?.latest?.result_json);
+      }).catch(() => { if (request === version) setError("无法读取本机事项。"); })
+        .finally(() => { if (request === version) setLoading(false); });
+    };
+    load();
+    window.addEventListener("cm:auth-change", load);
+    return () => { version += 1; invalidate(); window.removeEventListener("cm:auth-change", load); };
+  }, [id, initialView]);
 
-    if (!taskId) { setError("缺少任务 ID"); setLoading(false); return; }
-    const t = getTask(taskId);
-    if (!t)     { setError("任务不存在"); setLoading(false); return; }
-    setTask(t);
-    const latest = getLatestAnalysis(taskId);
-    if (latest) {
-      setAnalysis(latest.result_json);
-      setAnalysisTime(latest.created_at);
-      setProvider(latest.provider || "client-mock");
-    }
-    setLoading(false);
-    if (elderPref && (t.risk_level === "high" || t.risk_level === "critical")) {
-      setElderAlert(true);
-    }
-  }, [taskId]);
-
-  const handleAnalyze = async () => {
-    if (!task) return;
-    setAnalyzing(true); setProgress(""); setProgressPct(0);
+  async function saveChange(operation: () => Promise<Task | null>) {
+    if (busy) return;
+    const scope = workspaceScope();
+    const current = generation.current;
+    setBusy(true);
     try {
-      const result = await analyzeWithProgress(
-        () => unifiedAnalyze(task.task_type, task.title, task.description),
-        task.task_type,
-        (step, pct) => { setProgress(step); setProgressPct(pct); }
-      );
-      const prov = result._provider || "client-mock";
-      saveAnalysis(task.id, result, prov, result._model || "v1");
-      setAnalysis(result); setAnalysisTime(new Date().toISOString()); setProvider(prov);
-      if (result._error) toast.error("分析出错", result._error);
-      const updated = getTask(taskId);
-      if (updated) setTask(updated);
-    } catch (err: any) { toast.error("分析失败", err.message); }
-    finally { setAnalyzing(false); }
-  };
-
-  const handleDelete = async () => {
-    const ok = await confirm2({ title: "删除任务", message: "确定删除此任务？操作不可恢复。", confirmText: "删除", danger: true });
-    if (!ok) return;
-    deleteTask(taskId); router.push("/tasks");
-  };
-
-  const handleStatusUpdate = (s: Task["status"]) => {
-    const updated = updateTask(taskId, { status: s });
-    if (updated) setTask(updated);
-  };
-
-  const startEdit = () => { if (!task) return; setEditTitle(task.title); setEditDesc(task.description); setEditing(true); };
-  const cancelEdit = () => setEditing(false);
-  const saveEdit  = async () => {
-    if (!task) return;
-    const changed = editTitle !== task.title || editDesc !== task.description;
-    const updated = updateTask(taskId, { title: editTitle, description: editDesc });
-    if (updated) setTask(updated);
-    setEditing(false);
-    if (changed && analysis) {
-      const ok = await confirm2({ title: "重新分析？", message: "内容已修改，是否让 AI 重新分析？", confirmText: "重新分析" });
-      if (ok) handleAnalyze();
+      const updated = await operation();
+      if (scope !== workspaceScope() || generation.current !== current) return;
+      if (!updated) throw new Error("此事项已移除或工作区已切换。");
+      setTask(updated);
+      return updated;
+    } catch (cause) {
+      toast.error("修改未保存", cause instanceof Error ? cause.message : "请重试。");
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  const speakReport = () => {
-    if (!analysis) return;
-    if (!window.speechSynthesis) { toast.error("不支持语音播放"); return; }
-    if (isPlaying) { window.speechSynthesis.cancel(); setIsPlaying(false); return; }
-    const text = `分析结论：${analysis.summary}。风险等级：${RISK_SHORT_TEXT[analysis.risk_level]}风险。建议行动：${analysis.suggested_actions.slice(0,3).join("，")}。`;
-    const utt = new SpeechSynthesisUtterance(text);
-    utt.lang = "zh-CN"; utt.rate = isElder ? 0.85 : 1.0;
-    utt.onend = utt.onerror = () => setIsPlaying(false);
-    window.speechSynthesis.speak(utt); setIsPlaying(true);
-  };
+  function change(changes: Parameters<typeof updateTask>[1]) {
+    if (task) return saveChange(() => updateTask(task.id, changes));
+  }
 
-  const copyAll = async () => {
-    if (!analysis) return;
-    await navigator.clipboard.writeText(formatAnalysisAsText(analysis));
-    toast.success("已复制全部分析内容");
-  };
+  async function attachFiles(files: File[]) {
+    if (!task || !files.length || readingFiles) return;
+    const current = generation.current;
+    const available = MAX_CASE_EVIDENCE - (task.evidence?.length ?? 0) - attachments.length;
+    const failures: string[] = [];
+    const added: CaseEvidence[] = [];
+    setReadingFiles(true);
+    setFileError("");
+    try {
+      for (const file of files) {
+        if (generation.current !== current) return;
+        if (added.length >= available) {
+          failures.push(`每件事最多保存 ${MAX_CASE_EVIDENCE} 份材料，其余文件未加入。`);
+          break;
+        }
+        try {
+          const attachment = file.type.startsWith("image/")
+            ? imageEvidence(await openImage(file))
+            : await readCaseDocument(file, { allowScannedPdf: true });
+          added.push(attachment);
+        } catch (error) {
+          failures.push(`${file.name}：${error instanceof Error ? error.message : "无法读取，请重新选择。"}`);
+        }
+      }
+      if (generation.current === current) {
+        setAttachments(items => [...items, ...added]);
+        setFileError(failures.join(" "));
+      }
+    } finally {
+      if (generation.current === current) setReadingFiles(false);
+    }
+  }
 
-  if (loading) return (
-    <div className="min-h-screen page-bg">
-      <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
-        <div className="skeleton h-4 w-32" />
-        <div className="card rounded-2xl p-6 space-y-3">
-          <div className="skeleton h-5 w-24" />
-          <div className="skeleton h-7 w-3/4" />
-          <div className="skeleton h-4 w-1/2" />
-        </div>
-      </div>
-    </div>
-  );
+  async function rerun(target = task) {
+    if (!target || processing) return;
+    const owner = workspaceScope();
+    setProcessing(true);
+    try {
+      const analysis = await analyze(target.task_type, target.title, target.description);
+      await saveAnalysis(target, analysis, owner);
+      if (workspaceScope() !== owner) return;
+      const next = await getTaskRecord(target.id, owner);
+      setTask(next?.task ?? null);
+      setResult(next?.latest?.result_json);
+    } catch (cause) {
+      toast.error("整理失败", cause instanceof Error ? cause.message : "请重试。");
+    } finally {
+      setProcessing(false);
+    }
+  }
 
-  if (error || !task) return (
-    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 px-6">
-      <span className="text-5xl">😕</span>
-      <p className="text-fg-muted">{error || "任务不存在"}</p>
-      <Link href="/tasks" className="btn btn-sm btn-secondary">返回任务列表</Link>
-    </div>
-  );
+  async function remove() {
+    if (!task) return;
+    const oldScope = workspaceScope();
+    if (!await confirm({ title: "删除这件事？", message: "事项、证据和分析记录将从当前设备工作区移除。", confirmText: "删除事项", danger: true })) return;
+    if (workspaceScope() !== oldScope) return;
+    try {
+      await deleteTask(task.id);
+      router.push("/tasks");
+    } catch {
+      toast.error("删除未完成，请重试。");
+    }
+  }
 
-  const statusInfo  = getStatusMeta(task.status);
-  const typeMeta    = getTypeMeta(task.task_type);
-  const provMeta    = getProviderMeta(provider);
-  const riskMeta    = task.risk_level ? RISK_META[task.risk_level] : null;
+  if (loading) return <p role="status" className="workspace-panel p-6">正在读取本机事项…</p>;
+  if (!task || error) return <p role="status" className="workspace-panel p-6">{error || "当前工作区没有这件事。"}</p>;
+
+  const orderedEvents = [...(task.timeline ?? [])].reverse().sort((a, b) => b.date.localeCompare(a.date));
+  const done = task.completed_actions ?? [];
+  const overdue = !!task.reminder_at && task.reminder_at.slice(0, 10) < getLocalDate() && !["completed", "archived"].includes(task.status);
 
   return (
-    <div className="min-h-screen page-bg">
-      {/* Elder high-risk modal */}
-      {elderAlert && (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-3xl border-4 border-red-400 p-8 shadow-2xl text-center animate-scale-in" style={{ background: "rgb(var(--bg-0))" }}>
-            <div className="text-6xl mb-4">🚨</div>
-            <h2 className="text-2xl font-black text-red-700 dark:text-red-400 mb-2">高风险提醒</h2>
-            <p className="text-base text-fg-secondary mb-2">
-              此任务风险等级为 <strong className="text-red-600">{task.risk_level === "critical" ? "极高" : "高"}风险</strong>
-            </p>
-            <p className="text-sm text-fg-muted mb-6 leading-relaxed">
-              请不要轻易转账或提供个人信息。如有疑问，请先询问家人或拨打 <a href="tel:96110" className="font-bold text-red-600 underline">96110</a> 反诈热线。
-            </p>
-            <button onClick={() => setElderAlert(false)} className="btn btn-lg btn-danger w-full">
-              我知道了，继续查看
-            </button>
-          </div>
+    <div className="workspace-flow" data-scenario={task.task_type}>
+      <header className="workspace-intro saved-intro">
+        <div>
+          <h1 className="saved-title">{task.title}</h1>
+          <p className="case-heading-meta">
+            <span>{getTypeMeta(task.task_type).shortLabel}</span>
+            <span className="case-card-status">{getStatusMeta(task.status).label}</span>
+          </p>
         </div>
-      )}
+        <nav className="journal-switch" aria-label="查看这件事">
+          <button type="button" aria-pressed={view === "advice"} aria-controls="saved-advice" disabled={listening} onClick={() => setView("advice")}>办理建议</button>
+          <button type="button" aria-pressed={view === "journal"} aria-controls="saved-journal" onClick={() => setView("journal")}>办理进展</button>
+        </nav>
+      </header>
 
-      <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
+      <div className="saved-layout">
+        <div id="saved-advice" className="saved-pane" data-active={view === "advice"}>
+          {processing ? <ThinkingSteps currentStep="正在整理最新材料…" className="workspace-panel p-5" />
+            : result ? <AnalysisResultView result={result} topic={getTypeMeta(task.task_type).shortLabel} generalGuidance={!task.description.trim()} facts={task.confirmed_facts} completed={done} changingStep={busy}
+              drafts={drafts} onDraftsChange={setDrafts} onSaveDrafts={async () => {
+                if (await change({ drafts })) toast.success("沟通稿已保存");
+              }} onComplete={(action) => void saveChange(() => setTaskActionDone(task.id, action, !done.includes(action)))} />
+            : <div className="workspace-panel p-5">
+                <button type="button" className="workspace-primary" disabled={!task.description.trim()} onClick={() => rerun()}>
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" /> 根据当前材料整理
+                </button>
+              </div>}
 
-        {/* Back + breadcrumb */}
-        <Link href="/tasks" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 transition-colors animate-fade-in">
-          <ChevronLeft className="h-4 w-4" /> 返回任务列表
-        </Link>
+          {task.description && <details className="workspace-panel journal-management">
+            <summary>回看当时的情况</summary>
+            <p className="draft-reading pb-2">{task.description}</p>
+          </details>}
+          {!!task.evidence?.length && (
+            <section className="workspace-panel space-y-3 p-5 sm:p-7">
+              <h2 className="workspace-section-title flex items-center gap-2"><FileText className="h-5 w-5" aria-hidden="true" /> 已保存证据</h2>
+              {task.evidence.map(file => <EvidenceFile key={file.id} file={file} />)}
+            </section>
+          )}
 
-        {/* Task header card */}
-        <div className="card rounded-2xl overflow-hidden animate-fade-in-up">
-          {/* Accent bar */}
-          {riskMeta && <div className={cn("h-1 w-full", riskMeta.dot)} />}
-
-          <div className="p-5 sm:p-6">
-            {/* Badges row */}
-            <div className="flex flex-wrap items-center gap-2 mb-3">
-              <span className="text-xs text-fg-faint">{typeMeta.label}</span>
-              <Badge className={statusInfo.color}>{statusInfo.label}</Badge>
-              {task.risk_level && <RiskBadge level={task.risk_level} />}
-              {analysis && (
-                <span className={cn("flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium border", provMeta.color)}>
-                  <span className="h-1.5 w-1.5 rounded-full bg-current" /> {provMeta.label}
-                </span>
-              )}
-            </div>
-
-            {/* Title + edit */}
-            {editing ? (
-              <div className="space-y-3">
-                <input type="text" value={editTitle} onChange={e => setEditTitle(e.target.value)} className="input-field text-xl font-bold" />
-                <textarea value={editDesc} onChange={e => setEditDesc(e.target.value)} rows={5} className="input-field resize-none text-sm" />
-                <div className="flex gap-2">
-                  <button onClick={saveEdit}   className="btn btn-sm btn-primary"><Save className="h-3.5 w-3.5" /> 保存</button>
-                  <button onClick={cancelEdit} className="btn btn-sm btn-ghost"><XIcon className="h-3.5 w-3.5" /> 取消</button>
-                </div>
+        </div>
+        <div id="saved-journal" className="saved-pane" data-active={view === "journal"}>
+          <section className="workspace-panel journal-panel" aria-labelledby="case-progress">
+            <h2 id="case-progress" className="journal-panel-title"><History aria-hidden="true" /> 办理进展</h2>
+            <details className="journal-disclosure">
+              <summary><span>办到哪了</span><strong>{getStatusMeta(task.status).label}</strong></summary>
+              <div className="journal-choices" role="group" aria-label="选择处理状态">
+                {FOLLOW_UP.map(status => <button type="button" key={status} aria-pressed={task.status === status}
+                  disabled={busy} onClick={() => void change({ status })}>{getStatusMeta(status).label}</button>)}
               </div>
-            ) : (
-              <>
-                <div className="flex items-start justify-between gap-4">
-                  <h1 className="text-xl sm:text-2xl font-black text-fg-primary leading-snug">{task.title}</h1>
-                  <button onClick={startEdit} className="btn btn-sm btn-ghost shrink-0 text-fg-faint" aria-label="编辑任务">
-                    <Pencil className="h-3.5 w-3.5" />
+            </details>
+            <details className="journal-disclosure">
+              <summary><span>下次跟进</span><strong>{task.reminder_at ? formatCaseDay(task.reminder_at) : "选个日子"}</strong></summary>
+              <label className="block py-3">哪天再来看看？
+                <input type="date" className="workspace-input mt-2" value={task.reminder_at?.slice(0, 10) ?? ""}
+                  disabled={busy} onChange={(event) => void change({ reminder_at: event.target.value || null })} />
+              </label>
+              {task.reminder_at && <>
+                <div className="flex flex-wrap items-center gap-4">
+                  <button type="button" className="care-text-button" disabled={busy} onClick={() => downloadFollowUp(task)}>
+                    <CalendarPlus aria-hidden="true" /> 下载日历提醒
                   </button>
+                  <button type="button" className="care-text-button" disabled={busy} onClick={() => void change({ reminder_at: null })}>清除日期</button>
                 </div>
-                <p className="mt-1.5 text-xs text-fg-faint">
-                  创建于 {new Date(task.created_at).toLocaleString("zh-CN")}
-                  {task.updated_at !== task.created_at && ` · 更新于 ${new Date(task.updated_at).toLocaleString("zh-CN")}`}
-                </p>
-                {task.description && (
-                  <p className="mt-3 text-sm text-fg-muted leading-relaxed whitespace-pre-wrap line-clamp-4">{task.description}</p>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Analyze progress */}
-        {analyzing && (
-          <div className="card rounded-2xl p-5 animate-fade-in">
-            <ThinkingSteps currentStep={progress} progress={progressPct} isElder={isElder} />
-          </div>
-        )}
-
-        {/* Analysis section */}
-        {!analyzing && analysis ? (
-          <div className="space-y-4 animate-fade-in">
-            {/* Header bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-black text-fg-primary flex items-center gap-2">
-                🛡️ 维权诊断书
-                {analysisTime && (
-                  <span className="text-xs font-normal text-fg-faint">
-                    · {new Date(analysisTime).toLocaleString("zh-CN", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" })}
-                  </span>
-                )}
-              </h2>
-              <div className="flex items-center gap-2">
-                <button onClick={speakReport} className={cn("btn btn-sm", isPlaying ? "btn-danger" : "btn-secondary")}>
-                  {isPlaying ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                  {isPlaying ? "停止朗读" : "朗读结论"}
-                </button>
-                <button onClick={handleAnalyze} className="btn btn-sm btn-ghost text-fg-muted">
-                  <RefreshCw className="h-3.5 w-3.5" /> 重新分析
-                </button>
-              </div>
+                <p className="journal-muted">打开下载的文件，加入日历。提醒时间为跟进日早上 9 点。改期或取消时，也请在日历中更新。</p>
+              </>}
+            </details>
+            {overdue && <p className="my-2 text-amber-800 dark:text-amber-300">跟进日期已到，可以问问进展了。</p>}
+            <div className="journal-notes">
+              <h3 className="journal-section-heading">跟进记录</h3>
+              {!writing && <button type="button" className="workspace-primary" onClick={() => setEntryMode("choose")}>
+                <Plus aria-hidden="true" /> 记一条进展
+              </button>}
+              {writing && <form className="journal-entry" onSubmit={async event => {
+                event.preventDefault();
+                if ((!eventNote.trim() && !attachments.length) || readingFiles || listening || busy) return;
+                const entry = { id: crypto.randomUUID(), date: eventDate || getLocalDate(), note: eventNote.trim() || `补充了 ${attachments.length} 份材料` };
+                if (await saveChange(() => addTaskEvent(task.id, entry, attachments))) {
+                  setAttachments([]); setFileError("");
+                  setEventNote(""); setEventDate(""); setEntryMode("closed"); toast.success("已记下这条进展");
+                }
+              }}>
+                <h4 className="font-semibold">事情有什么进展？</h4>
+                <div className="journal-choices" role="group" aria-label="常用记录">
+                  {(PROGRESS_NOTES[task.task_type] ?? ["已联系对方，等回复", "已收到处理答复"]).map((note, index) => <button type="button" key={note} autoFocus={index === 0}
+                    onClick={() => setEventNote(current => current.trim() ? current.trimEnd() + "。" + note : note)} disabled={busy || eventNote.includes(note) || eventNote.length + note.length + 1 > 3000}>{note}</button>)}
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button type="button" className="care-text-button" disabled={busy || readingFiles} onClick={() => filePicker.current?.click()}>
+                    <Paperclip aria-hidden="true" /> {readingFiles ? "正在读文件…" : "加照片或文件"}
+                  </button>
+                  <input ref={filePicker} type="file" hidden multiple accept="image/jpeg,image/png,image/webp,image/gif,.pdf,.txt,.md,.csv"
+                    onChange={event => {
+                      const files = Array.from(event.currentTarget.files ?? []);
+                      event.currentTarget.value = "";
+                      void attachFiles(files);
+                    }} />
+                  <VoiceInput disabled={busy} onListeningChange={setListening}
+                    onTranscript={text => setEventNote(current => [current.trimEnd(), text].filter(Boolean).join("，").slice(0, 3000))} />
+                  {!eventNote && entryMode === "choose" && <button type="button" className="care-text-button" onClick={() => setEntryMode("type")}><Pencil aria-hidden="true" /> 自己打字</button>}
+                </div>
+                {!!attachments.length && <ul aria-label="这条进展的附件" className="space-y-1">
+                  {attachments.map(item => <li key={item.id} className="flex items-center justify-between gap-2">
+                    <span className="min-w-0 break-all">{item.name}</span>
+                    <button type="button" className="care-icon-button" disabled={busy || readingFiles}
+                      aria-label={`移除 ${item.name}`} onClick={() => setAttachments(items => items.filter(row => row.id !== item.id))}><X /></button>
+                  </li>)}
+                </ul>}
+                {fileError && <p className="care-error" role="alert">{fileError}</p>}
+                {(eventNote || entryMode === "type") && <label className="block font-semibold">要记下的话
+                  <textarea autoFocus={entryMode === "type"} className="workspace-input mt-2" value={eventNote} maxLength={3000} rows={2}
+                    placeholder="记下联系了谁、收到什么答复，或接下来要做什么" onChange={e => { setEntryMode("type"); setEventNote(e.target.value); }} />
+                </label>}
+                <details className="journal-disclosure">
+                  <summary>记录日期 <strong>{eventDate ? formatCaseDay(eventDate) : "今天"}</strong></summary>
+                  <label className="block py-2">选择记录日期<input type="date" className="workspace-input mt-1" value={eventDate || getLocalDate()} onChange={e => setEventDate(e.target.value)} /></label>
+                </details>
+                <div className="flex flex-wrap gap-3">
+                  <button type="submit" className="workspace-primary" disabled={busy || listening || readingFiles || (!eventNote.trim() && !attachments.length)}>存下这条记录</button>
+                  <button type="button" className="care-text-button" disabled={busy || listening || readingFiles} onClick={() => setEntryMode("closed")}>收起</button>
+                </div>
+              </form>}
+              {orderedEvents.length ? <ol className="journal-timeline">
+                {orderedEvents.map(entry => <li key={entry.id}><time dateTime={entry.date}>{formatCaseDay(entry.date)}</time>
+                  <p>{entry.note}</p>
+                  {!!entry.evidence_ids?.length && <div className="mt-2 space-y-2">
+                    {task.evidence?.filter(item => entry.evidence_ids?.includes(item.id)).map(file => <EvidenceFile key={file.id} file={file} />)}
+                  </div>}
+                </li>)}
+              </ol> : !writing && <p className="journal-muted">可以记下今天做了什么，回来时接着看。</p>}
             </div>
+          </section>
+          <details className="workspace-panel journal-management">
+            <summary>修改、备份或删除这件事</summary>
+            <div className="case-progress-actions flex flex-wrap gap-x-2 gap-y-1">
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDraft(task)} disabled={busy || processing}>
+                <Pencil className="h-4 w-4" aria-hidden="true" /> 修改这件事
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={async () => {
+                try { await downloadBackup(task.id); }
+                catch { toast.error("暂时无法下载事项备份"); }
+              }} disabled={busy || processing}>
+                <Download className="h-4 w-4" aria-hidden="true" /> 下载备份
+              </button>
+              <button type="button" className="btn btn-sm btn-ghost" onClick={remove} disabled={busy || processing}>
+                <Trash2 className="h-4 w-4" aria-hidden="true" /> 删除
+              </button>
+            </div>
+            {draft && (
+              <form className="workspace-panel space-y-4 p-5 sm:p-7" onSubmit={async (event) => {
+                event.preventDefault();
+                const changed = draft.description.trim() !== task.description;
+                const updated = await change({
+                  title: draft.title.trim(), description: draft.description.trim(), confirmed_facts: draft.confirmed_facts ?? EMPTY_FACTS,
+                });
+                if (!updated) return;
+                setDraft(undefined);
+                if (changed) {
+                  setResult(undefined);
+                  if (updated.description.trim()) void rerun(updated);
+                }
+              }}>
+                <h2 className="workspace-section-title">修改这件事</h2>
+                <label className="block text-sm font-semibold">这件事叫什么
+                  <input required className="workspace-input mt-1.5" maxLength={120} value={draft.title}
+                    onChange={(event) => setDraft({ ...draft, title: event.target.value })} />
+                </label>
+                <label className="block text-sm font-semibold">用于整理的原始材料
+                  <textarea className="workspace-input mt-1.5 min-h-36 resize-y" value={draft.description} maxLength={50000}
+                    onChange={(event) => setDraft({ ...draft, description: event.target.value })} />
+                </label>
+                <CaseFactsEditor facts={draft.confirmed_facts ?? EMPTY_FACTS} suggestions={result?.extracted_facts}
+                  onChange={(confirmed_facts) => setDraft({ ...draft, confirmed_facts })} />
+                <div className="flex justify-end gap-2">
+                  <button type="button" className="btn btn-md btn-secondary" onClick={() => setDraft(undefined)}>取消</button>
+                  <button type="submit" className="workspace-primary" disabled={busy || !draft.title.trim()}>保存修改</button>
+                </div>
+              </form>
+            )}
 
-            <AnalysisResultView result={analysis} isElder={isElder} />
-          </div>
-        ) : !analyzing ? (
-          <div className="card rounded-2xl animate-fade-in">
-            <EmptyState
-              icon={<span className="text-4xl">🤖</span>}
-              title="还没有 AI 分析结果"
-              description="点击下方按钮，让 AI 为您分析此任务，生成风险评估和行动方案。"
-              action={{ label: "立即 AI 分析", onClick: handleAnalyze }}
-            />
-          </div>
-        ) : null}
-
-        {/* Status actions */}
-        <div className="card rounded-2xl p-5 animate-fade-in">
-          <h3 className="text-xs font-bold uppercase tracking-widest text-fg-faint mb-4">任务操作</h3>
-          <div className="flex flex-wrap gap-2">
-            {task.status !== "completed" && task.status !== "archived" && (
-              <button onClick={() => handleStatusUpdate("completed")} className="btn btn-sm btn-secondary text-emerald-700 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/30">
-                <CheckCircle2 className="h-3.5 w-3.5" /> 标记完成
-              </button>
-            )}
-            {task.status === "completed" && (
-              <button onClick={() => handleStatusUpdate("archived")} className="btn btn-sm btn-ghost text-fg-muted">
-                <Archive className="h-3.5 w-3.5" /> 归档
-              </button>
-            )}
-            {analysis && (
-              <button onClick={copyAll} className="btn btn-sm btn-ghost text-fg-muted">
-                复制完整报告
-              </button>
-            )}
-            <button onClick={handleDelete} className="btn btn-sm btn-ghost text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 ml-auto">
-              <Trash2 className="h-3.5 w-3.5" /> 删除任务
-            </button>
-          </div>
+            {result && !!task.description.trim() && !processing && <button type="button" className="btn btn-md btn-secondary" disabled={busy} onClick={() => rerun()}>
+              <RefreshCw className="h-4 w-4" aria-hidden="true" /> 重新整理
+            </button>}
+          </details>
         </div>
-
-        {/* Disclaimer */}
-        <p className="text-xs text-fg-faint text-center pb-4">
-          ⚖️ AI 分析仅供参考，不构成法律或专业建议。如涉重大决策，请咨询专业人士。
-        </p>
       </div>
     </div>
   );
@@ -332,12 +391,11 @@ function TaskDetailContent() {
 
 export default function TaskDetailPage() {
   return (
-    <Suspense fallback={
-      <div className="flex min-h-[60vh] items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-brand-500" />
+    <div className="workspace-page">
+      <div className="workspace-shell saved-shell">
+        <CaseBack href="/tasks">返回我的事情</CaseBack>
+        <Suspense fallback={<p role="status">正在加载事项…</p>}><TaskDetail /></Suspense>
       </div>
-    }>
-      <TaskDetailContent />
-    </Suspense>
+    </div>
   );
 }

@@ -1,4 +1,6 @@
 """Analysis routes - 触发 AI 分析 & 查看分析结果。"""
+from asyncio import BoundedSemaphore, timeout
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,10 +11,33 @@ from app.models.analysis import Analysis
 from app.models.task import Task
 from app.models.user import User
 from app.schemas.analysis import AnalysisOut
-from app.services.analysis_service import AnalysisProviderError, AnalysisService
+from app.schemas.task import TaskCreate
+from app.services.analysis_service import AnalysisProviderError, AnalysisService, analyze_content
 from app.services.llm import get_llm_client
 
 router = APIRouter(prefix="/tasks/{task_id}/analyses", tags=["analyses"])
+preview_router = APIRouter(tags=["analyses"])
+_preview_slots = BoundedSemaphore(4)
+
+
+@preview_router.post("/analysis-preview")
+async def preview_analysis(
+    data: TaskCreate,
+    _user: User = Depends(get_current_user),
+):
+    """Provide analysis for a local draft without creating a server-side case."""
+    if _preview_slots.locked():
+        raise HTTPException(status_code=429, detail="模型服务繁忙，请稍后重试")
+    try:
+        async with _preview_slots, timeout(29):
+            response, result = await analyze_content(
+                get_llm_client(), data.task_type, data.title, data.description
+            )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="模型响应已超时") from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=502, detail="模型服务暂时不可用") from exc
+    return {"provider": response.provider, "model": response.model, "result": result.model_dump()}
 
 
 @router.post("", response_model=AnalysisOut, status_code=201)

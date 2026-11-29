@@ -9,7 +9,6 @@ export interface RiskMeta {
   dot: string;         // 圆点背景色
   badge: string;       // 徽章样式
   area: string;        // 区块底色 (risk-area-*)
-  score: number;       // 0-100 仪表盘默认分
   color: string;       // 主色 hex
   emoji: string;
 }
@@ -20,28 +19,28 @@ export const RISK_META: Record<RiskLevel, RiskMeta> = {
     dot: "bg-red-500",
     badge: "risk-badge-critical",
     area: "risk-area-critical",
-    score: 92, color: "#dc2626", emoji: "🚨",
+    color: "#dc2626", emoji: "🚨",
   },
   high: {
     label: "高风险", shortLabel: "高",
     dot: "bg-orange-500",
     badge: "risk-badge-high",
     area: "risk-area-high",
-    score: 72, color: "#ea580c", emoji: "⚠️",
+    color: "#ea580c", emoji: "⚠️",
   },
   medium: {
     label: "中风险", shortLabel: "中",
     dot: "bg-amber-500",
     badge: "risk-badge-medium",
     area: "risk-area-medium",
-    score: 48, color: "#d97706", emoji: "⚡",
+    color: "#d97706", emoji: "⚡",
   },
   low: {
     label: "低风险", shortLabel: "低",
     dot: "bg-emerald-500",
     badge: "risk-badge-low",
     area: "risk-area-low",
-    score: 18, color: "#059669", emoji: "✅",
+    color: "#059669", emoji: "✅",
   },
 };
 
@@ -65,11 +64,11 @@ export const STATUS_META: Record<TaskStatus, StatusMeta> = {
   draft:                { label: "草稿",   color: "bg-stone-100 dark:bg-stone-700/60 text-stone-600 dark:text-stone-300" },
   pending_info:         { label: "待补充", color: "bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300" },
   analyzing:            { label: "分析中", color: "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300" },
-  waiting_confirmation: { label: "待确认", color: "bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300" },
+  waiting_confirmation: { label: "待核对", color: "bg-sky-100 dark:bg-sky-900/40 text-sky-700 dark:text-sky-300" },
   ready_to_execute:     { label: "待执行", color: "bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300" },
   in_progress:          { label: "处理中", color: "bg-brand-100 dark:bg-brand-900/40 text-brand-700 dark:text-brand-300" },
-  waiting_response:     { label: "待回复", color: "bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300" },
-  completed:            { label: "已完成", color: "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300" },
+  waiting_response:     { label: "等回复", color: "bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-300" },
+  completed:            { label: "已办结", color: "bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300" },
   failed:               { label: "已失败", color: "bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-300" },
   archived:             { label: "已归档", color: "bg-stone-100 dark:bg-stone-700/60 text-stone-400 dark:text-stone-400" },
 };
@@ -86,7 +85,7 @@ export interface TaskTypeMeta {
 
 export const TYPE_LABELS: Record<TaskType, TaskTypeMeta> = {
   scam_check:          { label: "🔍 这是不是坑",   shortLabel: "骗局识别", emoji: "🔍", color: "bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400" },
-  refund_request:      { label: "💰 退款/投诉",    shortLabel: "退款投诉", emoji: "💰", color: "bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400" },
+  refund_request:      { label: "💰 退款/投诉",    shortLabel: "退货退款", emoji: "💰", color: "bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400" },
   complaint:           { label: "📢 投诉",         shortLabel: "投诉",     emoji: "📢", color: "bg-orange-100 dark:bg-orange-900/40 text-orange-600 dark:text-orange-400" },
   subscription_cancel: { label: "🔕 订阅陷阱",     shortLabel: "订阅退订", emoji: "🔕", color: "bg-violet-100 dark:bg-violet-900/40 text-violet-600 dark:text-violet-400" },
   document_review:     { label: "📄 看懂文件",     shortLabel: "文件审查", emoji: "📄", color: "bg-sky-100 dark:bg-sky-900/40 text-sky-600 dark:text-sky-400" },
@@ -107,8 +106,8 @@ export const PROVIDER_META: Record<string, ProviderMeta> = {
   "gemini-oauth": { label: "Gemini · OAuth (实验)", color: "bg-violet-50 dark:bg-violet-900/30 text-violet-700 dark:text-violet-300 border border-violet-200 dark:border-violet-800" },
   "gemini-key":   { label: "Gemini · API Key", color: "bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800" },
   "custom-gemini":{ label: "直连 Gemini AI", color: "bg-brand-50 dark:bg-brand-900/30 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800" },
-  "api":          { label: "智能 AI (后端)", color: "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800" },
-  "client-mock":  { label: "规则引擎 (本地)", color: "bg-stone-100 dark:bg-stone-700/60 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700" },
+  "api":          { label: "设备端规则与自建模型补充", color: "bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800" },
+  "client-mock":  { label: "本机整理", color: "bg-stone-100 dark:bg-stone-700/60 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700" },
 };
 
 export function getRiskMeta(level: RiskLevel | null | undefined): RiskMeta | null {

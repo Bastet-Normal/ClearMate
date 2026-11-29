@@ -90,3 +90,31 @@ async def test_get_latest_analysis(auth_client):
 async def test_analysis_nonexistent_task_returns_404(auth_client):
     r = await auth_client.post("/api/v1/tasks/99999/analyses")
     assert r.status_code == 404
+
+
+async def test_preview_returns_analysis_without_creating_task(auth_client):
+    response = await auth_client.post(
+        "/api/v1/analysis-preview",
+        json={
+            "title": "售后咨询",
+            "description": "订单实物与描述不符",
+            "task_type": "refund_request",
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["provider"] == "mock"
+    assert response.json()["result"]["summary"]
+    tasks = await auth_client.get("/api/v1/tasks")
+    assert tasks.json()["total"] == 0
+
+
+async def test_preview_requires_authentication(client):
+    response = await client.post(
+        "/api/v1/analysis-preview",
+        json={
+            "title": "售后咨询",
+            "description": "订单实物与描述不符",
+            "task_type": "refund_request",
+        },
+    )
+    assert response.status_code == 401

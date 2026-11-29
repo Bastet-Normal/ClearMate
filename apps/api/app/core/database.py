@@ -13,6 +13,8 @@ _sync_url = settings.DATABASE_URL
 _async_url = settings.DATABASE_URL
 if _is_sqlite:
     _sync_url = _sync_url.replace("+aiosqlite", "")
+    if _async_url.startswith("sqlite://"):
+        _async_url = _async_url.replace("sqlite://", "sqlite+aiosqlite://", 1)
 elif _sync_url.startswith("postgresql+asyncpg://"):
     _sync_url = _sync_url.replace("postgresql+asyncpg://", "postgresql+psycopg2://", 1)
 elif _sync_url.startswith("postgresql://"):

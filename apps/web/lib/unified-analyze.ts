@@ -1,154 +1,98 @@
-/**
- * 统一分析入口（模式驱动）
- *
- * 按 LLM 模式选择引擎，失败自动回退本地规则引擎：
- * - "gemini-oauth"：Google OAuth 短期 token 直连 Gemini（实验通道）
- * - "gemini-key"：自填 API Key 直连 Gemini
- * - "api"：后端 FastAPI 代理真实 LLM（需登录 + 后端可用）
- * - "local"（默认/兜底）：浏览器内 mock-analysis
- *
- * 任何模式失败都会 fallback 到本地引擎并附带 _error 提示，
- * 保证用户永远能拿到结果，不白屏。
- */
-
-import { analyzeTask as mockAnalyzeTask } from "./mock-analysis";
-import type { AnalysisResult } from "@/types";
-import { getGeminiApiKey, getLLMMode } from "./llm-mode";
-import { isApiAuthenticated } from "./local-store";
-import { callGemini, GEMINI_MODEL, normalizeAnalysisResult } from "./llm/gemini";
+import { analyzeTask } from "./mock-analysis";
+import type { AnalysisResult, TaskType } from "@/types";
+import { getApiToken, getApiUrl, getGeminiApiKey, getLLMMode } from "./llm-mode";
+import { callGemini, GEMINI_MODEL } from "./llm/gemini";
 import { getValidAccessToken, GOOGLE_CLOUD_PROJECT_ID } from "./gemini-oauth";
 
-function getCustomApiKey(): string | null {
-  return getGeminiApiKey();
+export interface OutgoingAnalysis {
+  mode: "api" | "gemini-key" | "gemini-oauth";
+  destination: string;
+  title: string;
+  description: string;
 }
 
-/** 本地兜底结果 */
-function fallback(
-  taskType: string,
+export function redactPrivateDetails(text: string): string {
+  return text
+    .replace(/https?:\/\/[^\s，。；<>()]+/gi, "[链接已隐藏]")
+    .replace(/[\w.%+-]+@[\w.-]+\.[A-Za-z]{2,}/g, "[邮箱已隐藏]")
+    .replace(/(?:验证码|校验码|动态码)(?:为|是|[：:]|\s){0,3}\d{4,8}/g, "验证码 [已隐藏]")
+    .replace(/\b\d{17}[0-9Xx]\b|\b\d{13,19}\b/g, "[号码已隐藏]")
+    .replace(/(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)/g, "[手机号已隐藏]")
+    .replace(/((?:姓名|收件人|联系人|详细地址|通讯地址|收货地址)[：:]\s*)[^，。；;\r\n]+/g, "$1[已隐藏]");
+}
+
+export function getOutgoingAnalysis(title: string, description: string): OutgoingAnalysis | null {
+  const mode = getLLMMode();
+  if (mode === "local") return null;
+  return {
+    mode,
+    destination: mode === "api" ? getApiUrl() : "Google Gemini",
+    title: redactPrivateDetails(title).slice(0, 255),
+    description: redactPrivateDetails(description).slice(0, 18000),
+  };
+}
+
+function readModelNotes(raw: unknown): string[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("模型返回格式有误。");
+  const { summary, questions_to_verify } = raw as Record<string, unknown>;
+  if (typeof summary !== "string" || !summary.trim() ||
+    (questions_to_verify !== undefined &&
+     (!Array.isArray(questions_to_verify) || questions_to_verify.some((item) => typeof item !== "string")))) {
+    throw new Error("模型返回格式有误。");
+  }
+  return [summary, ...((questions_to_verify ?? []) as string[])]
+    .map((item) => item.trim().slice(0, 500))
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
+export async function checkApiAvailable(): Promise<boolean> {
+  const { apiHealthCheck } = await import("./api-client");
+  return apiHealthCheck();
+}
+
+export async function unifiedAnalyze(
+  taskType: TaskType,
   title: string,
   description: string,
-  error?: string
-): AnalysisResult {
-  const res = mockAnalyzeTask(taskType, title, description);
-  res._provider = "client-mock";
-  res._model = "client-v2";
-  if (error) res._error = error;
-  return res;
-}
-
-/* ── 后端 API 模式 ── */
-async function callApiAnalysis(
-  taskType: string,
-  title: string,
-  description: string
+  outgoing?: OutgoingAnalysis,
 ): Promise<AnalysisResult> {
-  const { apiCreateTask, apiCreateAnalysis } = await import("./api-client");
-  const task = await apiCreateTask({ title, task_type: taskType, description });
-  const analysis = await apiCreateAnalysis(task.id);
-  const raw = analysis.result_json as Record<string, unknown>;
-  return normalizeAnalysisResult(raw);
-}
+  const result = analyzeTask(taskType, title, description);
+  result._provider = "client-mock";
+  result._model = "rules-v3";
 
-function canUseApi(): boolean {
-  return getLLMMode() === "api" && isApiAuthenticated();
-}
-
-/**
- * 检查后端是否可用
- */
-export async function checkApiAvailable(): Promise<boolean> {
+  if (!outgoing || outgoing.mode !== getLLMMode()) return result;
   try {
-    const { apiHealthCheck } = await import("./api-client");
-    return await apiHealthCheck();
+    if (outgoing.mode === "api") {
+      if (outgoing.destination !== getApiUrl() || !getApiToken()) {
+        throw new Error("请重新登录已选择的自建服务。");
+      }
+      const { apiAnalyze } = await import("./api-client");
+      const analysis = await apiAnalyze(taskType, outgoing.title, outgoing.description);
+      if (analysis.provider === "mock") {
+        result._error = "自建服务当前运行模拟模型，已显示设备端整理结果。";
+        return result;
+      }
+      result.model_notes = readModelNotes(analysis.result);
+      result._provider = "api";
+      result._model = typeof analysis.model === "string" ? analysis.model.slice(0, 100) : undefined;
+      return result;
+    }
+
+    const apiKey = outgoing.mode === "gemini-key" ? getGeminiApiKey() : "";
+    const accessToken = outgoing.mode === "gemini-oauth" ? await getValidAccessToken() : null;
+    if (!apiKey && !accessToken) throw new Error("请检查设置里的 Gemini 授权。");
+    const raw = await callGemini(
+      taskType,
+      outgoing.title,
+      outgoing.description,
+      accessToken ? { accessToken, quotaProjectId: GOOGLE_CLOUD_PROJECT_ID || undefined } : { apiKey },
+    );
+    result.model_notes = readModelNotes(raw);
+    result._provider = outgoing.mode;
+    result._model = GEMINI_MODEL;
   } catch {
-    return false;
+    result._error = "云端辅助暂不可用，本次显示设备端整理结果。";
   }
-}
-
-/**
- * 统一分析函数 — 按当前 LLM 模式分发
- */
-export async function unifiedAnalyze(
-  taskType: string,
-  title: string,
-  description: string
-): Promise<AnalysisResult> {
-  const mode = getLLMMode();
-
-  /* ① Gemini OAuth */
-  if (mode === "gemini-oauth") {
-    const token = await getValidAccessToken();
-    if (token) {
-      try {
-        const res = await callGemini(taskType, title, description, {
-          accessToken: token,
-          quotaProjectId: GOOGLE_CLOUD_PROJECT_ID || undefined,
-        });
-        res._provider = "gemini-oauth";
-        res._model = GEMINI_MODEL;
-        return res;
-      } catch (err: any) {
-        return fallback(
-          taskType,
-          title,
-          description,
-          `Google 登录调用 Gemini 失败（${err.message}），已回退本地引擎`
-        );
-      }
-    }
-    return fallback(
-      taskType,
-      title,
-      description,
-      "Google 授权未完成或已过期，请在设置页重新连接，当前已回退本地引擎"
-    );
-  }
-
-  /* ② Gemini API Key */
-  if (mode === "gemini-key") {
-    const key = getCustomApiKey();
-    if (key && key.trim()) {
-      try {
-        const res = await callGemini(taskType, title, description, {
-          apiKey: key.trim(),
-        });
-        res._provider = "gemini-key";
-        res._model = GEMINI_MODEL;
-        return res;
-      } catch (err: any) {
-        return fallback(
-          taskType,
-          title,
-          description,
-          `Gemini API Key 调用失败（${err.message}），已回退本地引擎`
-        );
-      }
-    }
-    return fallback(
-      taskType,
-      title,
-      description,
-      "未配置 Gemini API Key，已回退本地引擎"
-    );
-  }
-
-  /* ③ 后端 FastAPI */
-  if (canUseApi()) {
-    try {
-      const res = await callApiAnalysis(taskType, title, description);
-      res._provider = "api";
-      res._model = "backend-llm";
-      return res;
-    } catch (err: any) {
-      return fallback(
-        taskType,
-        title,
-        description,
-        `后端 AI 引擎连接失败（${err.message}），已回退本地引擎`
-      );
-    }
-  }
-
-  /* ④ 本地规则引擎（默认 / 兜底） */
-  return fallback(taskType, title, description);
+  return result;
 }

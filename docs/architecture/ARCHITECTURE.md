@@ -1,5 +1,7 @@
 # ClearMate - 架构设计文档
 
+当前发布入口和设备工作区行为见 [README](../../README.md)。下文包含早期架构设计与后续扩展草案。现行实现为 Next.js 静态前端、IndexedDB 本机工作区，以及用于自建联调的 FastAPI 与 PostgreSQL 迁移。
+
 ## 一、总体架构
 
 ClearMate 采用前后端分离的 monorepo 架构，部署在 Docker Compose 编排的容器集群中。

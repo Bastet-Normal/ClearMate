@@ -1,4 +1,6 @@
-# ClearMate - 开发进度
+# ClearMate 早期开发记录
+
+以下清单记录早期版本的进度。当前功能与运行方式见 [项目说明](../../../README.md)，发布前检查见 [实施计划](../IMPLEMENTATION_PLAN.md)。
 
 ## ✅ 已完成
 

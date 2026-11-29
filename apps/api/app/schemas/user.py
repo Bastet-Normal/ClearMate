@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class UserRegister(BaseModel):
@@ -10,10 +10,15 @@ class UserRegister(BaseModel):
     nickname: str = Field(min_length=1, max_length=100)
     password: str = Field(min_length=6, max_length=128)
 
+    @field_validator("nickname", mode="before")
+    @classmethod
+    def trim_nickname(cls, value: str) -> str:
+        return value.strip() if isinstance(value, str) else value
+
 
 class UserLogin(BaseModel):
     email: EmailStr
-    password: str
+    password: str = Field(min_length=1, max_length=256)
 
 
 class UserOut(BaseModel):

@@ -3,12 +3,13 @@
 // GitHub Pages 部署需要 basePath = /<repo-name>
 // 本地开发时为空字符串
 const isProd = process.env.NODE_ENV === "production";
-const repoName = "ClearMate";
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? (isProd ? "/ClearMate" : "");
 
 const nextConfig = {
   output: "export",
-  basePath: isProd ? `/${repoName}` : "",
-  assetPrefix: isProd ? `/${repoName}/` : "",
+  basePath,
+  env: { NEXT_PUBLIC_BASE_PATH: basePath },
+  assetPrefix: basePath ? `${basePath}/` : "",
   images: {
     unoptimized: true,
   },

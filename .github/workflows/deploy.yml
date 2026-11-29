@@ -7,41 +7,48 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: "pages"
   cancel-in-progress: false
 
 jobs:
-  build:
+  api:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: "npm"
-          cache-dependency-path: apps/web/package-lock.json
+        uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
       - name: Install API dependencies
         working-directory: apps/api
-        run: pip install -e ".[dev]"
+        run: pip install -c constraints.txt -e ".[dev]"
 
       - name: Check and test API
         working-directory: apps/api
         run: |
-          ruff check app test_smoke.py
+          ruff check app alembic
           pytest -q
+
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: apps/web/package-lock.json
 
       - name: Install dependencies
         working-directory: apps/web
@@ -52,6 +59,7 @@ jobs:
         run: |
           npm run lint
           npm run typecheck
+          npm test
           npm audit --omit=dev --audit-level=high
 
       - name: Build
@@ -64,8 +72,20 @@ jobs:
           NEXT_PUBLIC_GOOGLE_CLOUD_PROJECT_ID: ${{ vars.NEXT_PUBLIC_GOOGLE_CLOUD_PROJECT_ID }}
         run: npm run build
 
+      - name: Verify the exported site in native Safari
+        run: |
+          sudo /usr/bin/safaridriver --enable
+          python -m pip install selenium==4.54.0
+          mkdir -p "$RUNNER_TEMP/preview"
+          ln -s "$GITHUB_WORKSPACE/apps/web/out" "$RUNNER_TEMP/preview/ClearMate"
+          python -m http.server 4173 --bind 127.0.0.1 --directory "$RUNNER_TEMP/preview" > "$RUNNER_TEMP/preview.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4173/ClearMate/ -o /dev/null
+          python apps/web/tests/safari_release.py http://127.0.0.1:4173/ClearMate/
+
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: apps/web/out
 
@@ -74,10 +94,13 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
-    needs: build
+    needs: [api, build]
+    permissions:
+      pages: write
+      id-token: write
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         with:
           timeout: 1200000

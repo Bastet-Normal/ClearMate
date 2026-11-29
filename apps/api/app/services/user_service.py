@@ -2,6 +2,7 @@
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.user import User
@@ -22,7 +23,7 @@ class UserService:
         user = User(
             email=email,
             nickname=data.nickname.strip(),
-            hashed_password=hash_password(data.password),
+            hashed_password=await run_in_threadpool(hash_password, data.password),
         )
         try:
             user = await self.repo.create(user)
@@ -38,10 +39,14 @@ class UserService:
 
     async def login(self, email: str, password: str) -> TokenResponse:
         user = await self.repo.get_by_email(email.strip().lower())
-        if not user or not verify_password(password, user.hashed_password):
+        if not user or not await run_in_threadpool(verify_password, password, user.hashed_password):
             raise ValueError("邮箱或密码错误")
         if not user.is_active:
             raise ValueError("账号已被禁用")
+
+        if not user.hashed_password.startswith("bcrypt-sha256$"):
+            user.hashed_password = await run_in_threadpool(hash_password, password)
+            await self.repo.db.commit()
 
         token = create_access_token({"sub": str(user.id)})
         return TokenResponse(

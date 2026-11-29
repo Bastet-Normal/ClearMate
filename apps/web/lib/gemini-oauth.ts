@@ -91,7 +91,11 @@ function loadGsi(): Promise<void> {
     s.async = true;
     s.defer = true;
     s.onload = () => resolve();
-    s.onerror = () => reject(new Error("加载 Google 登录脚本失败"));
+    s.onerror = () => {
+      s.remove();
+      gsiPromise = null;
+      reject(new Error("加载 Google 登录脚本失败"));
+    };
     document.head.appendChild(s);
   });
   return gsiPromise;

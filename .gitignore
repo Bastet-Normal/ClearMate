@@ -59,3 +59,4 @@ apps/api/clearmate_api.egg-info/
 .atomcode/
 .pytest_cache/
 .ruff_cache/
+apps/web/public/ocr-runtime/

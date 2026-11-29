@@ -4,19 +4,24 @@ GitHub Pages 没有后端，所以所有数据存在浏览器本地。
 数据结构与后端 API 返回格式一致，保证前端组件无感知切换。
 */
 
-import type { Task, AnalysisResult } from "@/types";
-import { supabase, isSupabaseConfigured } from "./supabase";
-import { getLLMMode } from "./llm-mode";
+import type { CaseEvent, Task, AnalysisResult, TaskType } from "@/types";
+import { changeWorkspace, GUEST_WORKSPACE, readWorkspace } from "./workspace-store";
+import type { LocalProfile, StoredAnalysis, Workspace } from "./workspace-schema";
+import { caseDraftId, MAX_CASE_EVIDENCE, type CaseDraft } from "./workspace-schema";
+import { clearApiSession, getApiToken, getApiUrl, getLLMMode, setApiToken } from "./llm-mode";
 
 const STORAGE_KEYS = {
   USER: "cm_user",
   TOKEN: "cm_token",
-  TASKS: "cm_tasks",
-  ANALYSES: "cm_analyses",
-  FILES: "cm_files",
 } as const;
 
-const API_TOKEN_KEY = "cm_api_token";
+const hasSupabase = Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
+
+async function loadSupabaseClient() {
+  if (!hasSupabase) return null;
+  const { supabase } = await import("./supabase");
+  return supabase;
+}
 
 function getStorageItem(key: string): string | null {
   if (typeof window === "undefined") return null;
@@ -142,10 +147,10 @@ function adoptAccountElderPref(user: any) {
 
 /** 把老人模式偏好写穿到 Supabase 账号（fire-and-forget，失败不影响本地） */
 export function syncElderModeToAccount(isElder: boolean) {
-  if (!isSupabaseConfigured() || !supabase) return;
-  supabase.auth
-    .updateUser({ data: { member_mode: isElder ? "elder" : "normal" } })
-    .catch(() => {});
+  if (!hasSupabase || getLLMMode() === "api" || !isLoggedIn()) return;
+  void loadSupabaseClient().then((client) =>
+    client?.auth.updateUser({ data: { member_mode: isElder ? "elder" : "normal" } })
+  ).catch(() => {});
 }
 
 // ---- User ----
@@ -157,6 +162,7 @@ export interface LocalUser {
   member_mode: string;
   is_active: boolean;
   created_at: string;
+  apiServer?: string;
 }
 
 export function getStoredUser(): LocalUser | null {
@@ -168,183 +174,203 @@ export function setStoredUser(user: LocalUser | null) {
   else removeStorageItem(STORAGE_KEYS.USER);
 }
 
-export interface UserProfile {
-  real_name: string;
-  phone: string;
+export function workspaceScope(): string {
+  const user = isLoggedIn() ? getStoredUser() : null;
+  if (!user) return GUEST_WORKSPACE;
+  return user.apiServer ? `api:${encodeURIComponent(user.apiServer)}:${user.id}` : `account:${user.id}`;
 }
 
-export function getStoredProfile(): UserProfile {
-  return getJsonItem<UserProfile>("cm_user_profile", { real_name: "", phone: "" });
+export function getStoredProfile(): Promise<LocalProfile> {
+  return readWorkspace(workspaceScope()).then((workspace) => workspace.profile);
 }
 
-export function setStoredProfile(profile: UserProfile) {
-  setJsonItem("cm_user_profile", profile);
+export function setStoredProfile(profile: LocalProfile): Promise<void> {
+  return changeWorkspace(workspaceScope(), (workspace) => { workspace.profile = profile; });
 }
 
 export function isLoggedIn(): boolean {
-  return !!getStoredUser() && !!getStorageItem(STORAGE_KEYS.TOKEN);
+  const token = getStorageItem(STORAGE_KEYS.TOKEN);
+  if (token && token === getStorageItem("cm_api_token") && !getApiToken()) return false;
+  return !!getStoredUser() && !!token;
 }
 
 export function isApiAuthenticated(): boolean {
-  return !!getStorageItem(API_TOKEN_KEY);
+  return !!getApiToken();
 }
 
-// ---- Tasks ----
+export type TaskPreview = Task & { nextAction?: string };
 
-interface StoredTask extends Task {
-  user_id: string;
+export function getTaskPreviews(workspace: Workspace): TaskPreview[] {
+  const latest = new Map(workspace.analyses.map(entry => [entry.task_id, entry.result_json]));
+  return workspace.tasks.map(task => {
+    const active = !task.analysis_stale && task.status !== "completed" && task.status !== "archived";
+    const nextAction = active ? latest.get(task.id)?.suggested_actions.find(action => !task.completed_actions?.includes(action)) : undefined;
+    return { ...task, nextAction };
+  }).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 }
 
-function getTasks(): StoredTask[] {
-  return getJsonItem<StoredTask[]>(STORAGE_KEYS.TASKS, []);
+export async function getUserTasks(): Promise<TaskPreview[]> {
+  return getTaskPreviews(await readWorkspace(workspaceScope()));
 }
 
-function saveTasks(tasks: StoredTask[]) {
-  setJsonItem(STORAGE_KEYS.TASKS, tasks);
-}
-
-export function getUserTasks(): Task[] {
-  const user = getStoredUser();
-  if (!user) return [];
-  return getTasks().filter((t) => t.user_id === user.id);
-}
-
-export function createTask(data: {
+interface CreateTaskInput {
   title: string;
-  task_type: string;
+  task_type: TaskType;
   description?: string;
-}): Task {
-  const user = getStoredUser();
-  if (!user) throw new Error("未登录");
-
-  const tasks = getTasks();
-  const numericId = tasks.length > 0 ? Math.max(...tasks.map((t) => Number(t.id) || 0)) + 1 : 1;
-  const id = String(numericId);
-  const now = new Date().toISOString();
-
-  const task: StoredTask = {
-    id: String(id),
-    user_id: user.id,
-    title: data.title,
-    task_type: data.task_type as Task["task_type"],
-    status: "draft",
-    risk_level: null,
-    description: data.description || "",
-    deadline_at: null,
-    reminder_at: null,
-    created_at: now,
-    updated_at: now,
-  };
-
-  tasks.push(task);
-  saveTasks(tasks);
-  return task;
+  evidence?: Task["evidence"];
+  confirmed_facts?: Task["confirmed_facts"];
+  drafts?: Task["drafts"];
+  completed_actions?: string[];
+  guided?: boolean;
+  draftRevision?: string;
+  draftId?: string;
 }
 
-export function getTask(taskId: string): Task | null {
-  const user = getStoredUser();
-  if (!user) return null;
-  return getTasks().find((t) => t.id === taskId && t.user_id === user.id) || null;
+export function saveCaseDraft(scope: string, id: string, draft: CaseDraft | undefined, expected?: string) {
+  return changeWorkspace(scope, workspace => {
+    const rows = workspace.case_drafts ?? [];
+    const current = rows.find(row => caseDraftId(row) === id);
+    if (current?.revision !== expected) {
+      throw new Error("另一个页面已更新这份草稿。您仍可将当前内容存为事项。");
+    }
+    if (draft && !current && rows.length >= 5000) throw new Error("草稿已满，请先整理已有草稿。");
+    workspace.case_drafts = rows.filter(row => caseDraftId(row) !== id);
+    if (draft) workspace.case_drafts.push(draft);
+  });
 }
 
-export function updateTask(
-  taskId: string,
-  data: Partial<Pick<Task, "status" | "risk_level" | "title" | "description">>
-): Task | null {
-  const user = getStoredUser();
-  if (!user) return null;
-
-  const tasks = getTasks();
-  const idx = tasks.findIndex((t) => t.id === taskId && t.user_id === user.id);
-  if (idx === -1) return null;
-
-  const task = tasks[idx];
-  if (data.status !== undefined) task.status = data.status;
-  if (data.risk_level !== undefined) task.risk_level = data.risk_level;
-  if (data.title !== undefined) task.title = data.title;
-  if (data.description !== undefined) task.description = data.description;
-  task.updated_at = new Date().toISOString();
-
-  tasks[idx] = task;
-  saveTasks(tasks);
-  return task;
-}
-
-export function deleteTask(taskId: string): boolean {
-  const user = getStoredUser();
-  if (!user) return false;
-
-  const tasks = getTasks();
-  const idx = tasks.findIndex((t) => t.id === taskId && t.user_id === user.id);
-  if (idx === -1) return false;
-
-  tasks.splice(idx, 1);
-  saveTasks(tasks);
-
-  // 同时删除关联的分析
-  const analyses = getAnalyses().filter((a) => a.task_id !== taskId);
-  saveAnalyses(analyses);
-
-  return true;
-}
-
-// ---- Analyses ----
-
-export interface StoredAnalysis {
-  id: number;
-  task_id: string;
-  provider: string;
-  model: string;
-  risk_level: string;
-  result_json: AnalysisResult;
-  created_at: string;
-}
-
-function getAnalyses(): StoredAnalysis[] {
-  return getJsonItem<StoredAnalysis[]>(STORAGE_KEYS.ANALYSES, []);
-}
-
-function saveAnalyses(analyses: StoredAnalysis[]) {
-  setJsonItem(STORAGE_KEYS.ANALYSES, analyses);
-}
-
-export function getTaskAnalyses(taskId: string): StoredAnalysis[] {
-  return getAnalyses().filter((a) => a.task_id === taskId);
-}
-
-export function getLatestAnalysis(taskId: string): StoredAnalysis | null {
-  const analyses = getAnalyses()
-    .filter((a) => a.task_id === taskId)
-    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-  return analyses[0] || null;
-}
-
-export function saveAnalysis(
-  taskId: string,
-  result: AnalysisResult,
-  provider?: string,
-  model?: string
-): StoredAnalysis {
-  const analyses = getAnalyses();
-  const id = analyses.length > 0 ? Math.max(...analyses.map((a) => a.id)) + 1 : 1;
-
+function appendAnalysis(workspace: Workspace, task: Task, result: AnalysisResult): StoredAnalysis {
+  const id = workspace.analyses.reduce((maximum, entry) => Math.max(maximum, entry.id), 0) + 1;
+  const createdAt = new Date().toISOString();
   const analysis: StoredAnalysis = {
     id,
-    task_id: taskId,
-    provider: provider || "client-mock",
-    model: model || "client-v1",
+    task_id: task.id,
+    provider: result._provider || "client-mock",
+    model: result._model || "rules-v3",
     risk_level: result.risk_level,
     result_json: result,
-    created_at: new Date().toISOString(),
+    created_at: createdAt,
   };
-
-  analyses.push(analysis);
-  saveAnalyses(analyses);
-
-  // 同步更新 task 的 risk_level
-  updateTask(taskId, { risk_level: result.risk_level });
-
+  workspace.analyses.push(analysis);
+  task.analysis_stale = false;
+  task.risk_level = result.assessment === "insufficient" || result.assessment === "unconfirmed" ? null : result.risk_level;
+  task.updated_at = createdAt;
+  if (task.status === "draft" || task.status === "pending_info" || task.status === "failed") {
+    task.status = result.assessment === "insufficient" ? "pending_info" : "waiting_confirmation";
+  }
   return analysis;
+}
+
+export function createTask(data: CreateTaskInput, result?: AnalysisResult, scope = workspaceScope()): Promise<Task> {
+  return changeWorkspace(scope, (workspace) => {
+    const existing = data.draftRevision && workspace.tasks.find(task =>
+      task.task_type === data.task_type && task.source_draft_id === data.draftId && task.source_draft_revision === data.draftRevision);
+    if (data.draftId && data.draftRevision) workspace.case_drafts = workspace.case_drafts?.filter(
+      row => caseDraftId(row) !== data.draftId || row.revision !== data.draftRevision);
+    if (existing) return existing;
+    if ((data.evidence?.length ?? 0) > MAX_CASE_EVIDENCE) throw new Error(`每件事最多保存 ${MAX_CASE_EVIDENCE} 份材料。`);
+    const now = new Date().toISOString();
+    const task: Task = {
+      id: crypto.randomUUID(),
+      source_draft_revision: data.draftRevision,
+      source_draft_id: data.draftId,
+      title: data.title.trim().slice(0, 255) || "新事项",
+      task_type: data.task_type,
+      status: "draft",
+      risk_level: null,
+      description: data.description ?? "",
+      evidence: data.evidence,
+      confirmed_facts: data.confirmed_facts,
+      drafts: data.drafts,
+      deadline_at: null,
+      reminder_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    workspace.tasks.push(task);
+    if (result) {
+      appendAnalysis(workspace, task, result);
+      task.completed_actions = result.suggested_actions.filter(action => data.completed_actions?.includes(action));
+      if (task.completed_actions.length) task.status = "in_progress";
+      else if (data.guided) task.status = "ready_to_execute";
+    }
+    return task;
+  });
+}
+
+export async function getTaskRecord(taskId: string, scope = workspaceScope()) {
+  const workspace = await readWorkspace(scope);
+  const task = workspace.tasks.find((entry) => entry.id === taskId);
+  if (!task) return null;
+  const latest = task.analysis_stale ? null : workspace.analyses.filter((entry) => entry.task_id === taskId).at(-1) ?? null;
+  return { task, latest };
+}
+
+type TaskChanges = Partial<Pick<Task,
+  "status" | "title" | "description" | "reminder_at" | "confirmed_facts" | "drafts"
+>>;
+
+export function updateTask(taskId: string, changes: TaskChanges): Promise<Task | null> {
+  return changeWorkspace(workspaceScope(), (workspace) => {
+    const task = workspace.tasks.find((entry) => entry.id === taskId);
+    if (!task) return null;
+    const changedInput = changes.description !== undefined && changes.description !== task.description;
+    Object.assign(task, changes, { updated_at: new Date().toISOString() });
+    if (changedInput) {
+      task.risk_level = null;
+      task.analysis_stale = true;
+      task.completed_actions = [];
+    }
+    return task;
+  });
+}
+
+export function addTaskEvent(taskId: string, event: CaseEvent, evidence: NonNullable<Task["evidence"]> = [], scope = workspaceScope()): Promise<Task | null> {
+  return changeWorkspace(scope, (workspace) => {
+    const task = workspace.tasks.find((entry) => entry.id === taskId);
+    if (!task) return null;
+    if (task.timeline?.some(row => row.id === event.id)) return task;
+    if ((task.timeline?.length ?? 0) >= 500) throw new Error("跟进记录已达到 500 条。");
+    const materials = new Map((task.evidence ?? []).map(row => [row.id, row]));
+    for (const item of evidence) materials.set(item.id, item);
+    if (materials.size > MAX_CASE_EVIDENCE) throw new Error(`每件事最多保存 ${MAX_CASE_EVIDENCE} 份材料，请减少本次附件。`);
+    if (evidence.length) task.evidence = [...materials.values()];
+    task.timeline = [...(task.timeline ?? []), { ...event, evidence_ids: evidence.map(item => item.id) }];
+    task.updated_at = new Date().toISOString();
+    return task;
+  });
+}
+
+export function setTaskActionDone(taskId: string, action: string, done: boolean): Promise<Task | null> {
+  return changeWorkspace(workspaceScope(), (workspace) => {
+    const task = workspace.tasks.find((entry) => entry.id === taskId);
+    if (!task) return null;
+    const actions = workspace.analyses.filter(entry => entry.task_id === taskId).at(-1)?.result_json.suggested_actions;
+    if (task.analysis_stale || !actions?.includes(action)) throw new Error("办理建议已更新，请重新打开这件事。");
+    const completed = task.completed_actions ?? [];
+    if (completed.includes(action) === done) return task;
+    task.completed_actions = done ? [...completed, action] : completed.filter(item => item !== action);
+    if (done && ["ready_to_execute", "waiting_confirmation", "pending_info"].includes(task.status)) task.status = "in_progress";
+    task.updated_at = new Date().toISOString();
+    return task;
+  });
+}
+
+export function deleteTask(taskId: string): Promise<void> {
+  return changeWorkspace(workspaceScope(), (workspace) => {
+    workspace.tasks = workspace.tasks.filter((task) => task.id !== taskId);
+    workspace.analyses = workspace.analyses.filter((entry) => entry.task_id !== taskId);
+  });
+}
+
+export function saveAnalysis(target: Task, result: AnalysisResult, scope = workspaceScope()): Promise<StoredAnalysis> {
+  return changeWorkspace(scope, (workspace) => {
+    const task = workspace.tasks.find((entry) => entry.id === target.id);
+    if (!task || task.title !== target.title || task.description !== target.description) {
+      throw new Error("事项已更改，请根据最新内容重新整理。");
+    }
+    return appendAnalysis(workspace, task, result);
+  });
 }
 
 // ---- Auth ----
@@ -375,6 +401,7 @@ function mapApiUser(u: {
 }): LocalUser {
   return {
     id: String(u.id),
+    apiServer: getApiUrl(),
     email: u.email,
     nickname: u.nickname,
     member_mode: u.member_mode || "normal",
@@ -400,20 +427,26 @@ function translateSupabaseError(msg: string): string {
  * 供各页面同步读取（isLoggedIn / getStoredUser）。AuthProvider 挂载时调用一次。
  */
 export function initAuthMirror(): (() => void) | undefined {
-  if (getLLMMode() === "api") return undefined;
-  if (!isSupabaseConfigured() || !supabase) return undefined;
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-    if (session?.user) {
-      adoptAccountElderPref(session.user);
-      setStoredUser(mapSupabaseUser(session.user));
-      setStorageItem(STORAGE_KEYS.TOKEN, session.access_token);
-    } else {
-      setStoredUser(null);
-      removeStorageItem(STORAGE_KEYS.TOKEN);
-    }
-    emitAuthChange();
-  });
-  return () => data.subscription.unsubscribe();
+  if (!hasSupabase) return undefined;
+  let active = true;
+  let unsubscribe: (() => void) | undefined;
+  void loadSupabaseClient().then((client) => {
+    if (!active || !client) return;
+    const { data } = client.auth.onAuthStateChange((_event, session) => {
+      if (!active || getLLMMode() === "api") return;
+      if (session?.user) {
+        adoptAccountElderPref(session.user);
+        setStoredUser(mapSupabaseUser(session.user));
+        setStorageItem(STORAGE_KEYS.TOKEN, session.access_token);
+      } else {
+        setStoredUser(null);
+        removeStorageItem(STORAGE_KEYS.TOKEN);
+      }
+      emitAuthChange();
+    });
+    unsubscribe = () => data.subscription.unsubscribe();
+  }).catch(() => {});
+  return () => { active = false; unsubscribe?.(); };
 }
 
 export async function register(data: {
@@ -423,17 +456,20 @@ export async function register(data: {
 }): Promise<{ token: string; user: LocalUser }> {
   if (getLLMMode() === "api") {
     const { apiRegister } = await import("./api-client");
+    const address = getApiUrl();
     const res = await apiRegister(data.email.trim().toLowerCase(), data.nickname.trim(), data.password);
+    if (getApiUrl() !== address) throw new Error("服务地址已切换，请重新提交。");
     const user = mapApiUser(res.user);
     setStoredUser(user);
-    setStorageItem(API_TOKEN_KEY, res.access_token);
+    setApiToken(res.access_token);
     setStorageItem(STORAGE_KEYS.TOKEN, res.access_token);
     emitAuthChange();
     return { token: res.access_token, user };
   }
 
   // ── Supabase 真实账号 ──
-  if (isSupabaseConfigured() && supabase) {
+  const supabase = await loadSupabaseClient();
+  if (supabase) {
     const { data: res, error } = await supabase.auth.signUp({
       email: data.email,
       password: data.password,
@@ -483,16 +519,19 @@ export async function login(data: {
 }): Promise<{ token: string; user: LocalUser }> {
   if (getLLMMode() === "api") {
     const { apiLogin } = await import("./api-client");
+    const address = getApiUrl();
     const res = await apiLogin(data.email.trim().toLowerCase(), data.password);
+    if (getApiUrl() !== address) throw new Error("服务地址已切换，请重新登录。");
     const user = mapApiUser(res.user);
     setStoredUser(user);
-    setStorageItem(API_TOKEN_KEY, res.access_token);
+    setApiToken(res.access_token);
     setStorageItem(STORAGE_KEYS.TOKEN, res.access_token);
     emitAuthChange();
     return { token: res.access_token, user };
   }
 
-  if (isSupabaseConfigured() && supabase) {
+  const supabase = await loadSupabaseClient();
+  if (supabase) {
     const { data: res, error } = await supabase.auth.signInWithPassword({
       email: data.email,
       password: data.password,
@@ -532,11 +571,12 @@ export async function login(data: {
 }
 
 export async function logout() {
-  if (isSupabaseConfigured() && supabase) {
-    try { await supabase.auth.signOut(); } catch {}
-  }
+  try {
+    const supabase = await loadSupabaseClient();
+    if (supabase) await supabase.auth.signOut({ scope: "local" });
+  } catch {}
   setStoredUser(null);
-  removeStorageItem(API_TOKEN_KEY);
+  clearApiSession();
   removeStorageItem(STORAGE_KEYS.TOKEN);
   emitAuthChange();
 }
@@ -556,37 +596,17 @@ function saveStoredUsers(users: StoredUserWithPw[]) {
 
 // ---- Stats (Dashboard 用) ----
 
-export function getStats() {
-  const tasks = getUserTasks();
-  const analyses = getAnalyses();
-  const user = getStoredUser();
-
-  const totalTasks = tasks.length;
-  const highRiskTasks = tasks.filter(
-    (t) => t.risk_level === "high" || t.risk_level === "critical"
-  ).length;
-  const pendingTasks = tasks.filter(
-    (t) => t.status !== "completed" && t.status !== "archived"
-  ).length;
-  const completedTasks = tasks.filter((t) => t.status === "completed").length;
-  const totalAnalyses = analyses.filter((a) =>
-    tasks.some((t) => t.id === a.task_id)
-  ).length;
-
-  // 最近 7 天创建的任务数
-  const sevenDaysAgo = new Date();
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-  const recentTasks = tasks.filter(
-    (t) => new Date(t.created_at) >= sevenDaysAgo
-  ).length;
-
+export function getStats(workspace: Workspace) {
+  const tasks = workspace.tasks;
+  const active = tasks.filter((task) => task.status !== "completed" && task.status !== "archived");
+  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
   return {
-    totalTasks,
-    highRiskTasks,
-    pendingTasks,
-    completedTasks,
-    totalAnalyses,
-    recentTasks,
-    nickname: user?.nickname || "用户",
+    totalTasks: tasks.length,
+    highRiskTasks: active.filter((task) => task.risk_level === "high" || task.risk_level === "critical").length,
+    pendingTasks: active.length,
+    completedTasks: tasks.filter((task) => task.status === "completed").length,
+    totalAnalyses: workspace.analyses.length,
+    recentTasks: tasks.filter((task) => Date.parse(task.created_at) >= weekAgo).length,
+    nickname: getStoredUser()?.nickname || "本机工作区",
   };
 }

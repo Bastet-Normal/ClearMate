@@ -3,14 +3,18 @@
 import { useEffect } from "react";
 import { initAuthMirror } from "@/lib/local-store";
 
-/**
- * 挂载时订阅 Supabase 鉴权状态，把当前用户镜像到本地 cm_user / cm_token，
- * 使各页面现有的同步读取（isLoggedIn / getStoredUser）无需改造即可感知真实账号。
- * Supabase 未配置时 initAuthMirror 为空操作，仍用本地账号逻辑。
- */
+const SESSION_KEYS = new Set(["cm_user", "cm_token", "cm_api_token_url"]);
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    return initAuthMirror();
+    const unsubscribe = initAuthMirror();
+    const syncTabs = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (!event.key || SESSION_KEYS.has(event.key))) {
+        window.dispatchEvent(new CustomEvent("cm:auth-change"));
+      }
+    };
+    window.addEventListener("storage", syncTabs);
+    return () => { unsubscribe?.(); window.removeEventListener("storage", syncTabs); };
   }, []);
 
   return <>{children}</>;

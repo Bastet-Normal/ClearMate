@@ -39,8 +39,36 @@ export interface ImageAttachment {
   height?: number;
 }
 
+export interface CaseEvidence {
+  id: string;
+  name: string;
+  text: string;
+  type: "image" | "document";
+  preview?: string;
+  original?: string;
+}
+
+export interface CaseFacts {
+  merchant: string;
+  platform?: string;
+  amount: string;
+  date: string;
+  order: string;
+  request: string;
+  description: string;
+}
+
+export interface CaseEvent {
+  id: string;
+  date: string;
+  note: string;
+  evidence_ids?: string[];
+}
+
 export interface Task {
   id: string;
+  source_draft_revision?: string;
+  source_draft_id?: string;
   title: string;
   task_type: TaskType;
   status: TaskStatus;
@@ -51,6 +79,12 @@ export interface Task {
   created_at: string;
   updated_at: string;
   images?: ImageAttachment[];
+  evidence?: CaseEvidence[];
+  confirmed_facts?: CaseFacts;
+  timeline?: CaseEvent[];
+  completed_actions?: string[];
+  analysis_stale?: boolean;
+  drafts?: Record<string, string>;
   analysis_result?: AnalysisResult;
 }
 
@@ -82,6 +116,11 @@ export interface AnalysisResult {
   summary: string;
   risk_level: RiskLevel;
   risk_points: string[];
+  assessment?: "insufficient" | "signals" | "unconfirmed";
+  evidence?: { quote: string; reason: string }[];
+  extracted_facts?: { label: string; value: string; quote: string }[];
+  references?: { title: string; url: string; effectiveDate: string; note: string }[];
+  model_notes?: string[];
   key_facts: string[];
   assumptions: string[];
   suggested_actions: string[];

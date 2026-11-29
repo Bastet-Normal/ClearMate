@@ -9,19 +9,18 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // 暖翡翠绿品牌色（守护=安全=绿，生活化）
         brand: {
-          50:  "#f0fdfa",
-          100: "#ccfbf1",
-          200: "#99f6e4",
-          300: "#5eead4",
-          400: "#2dd4bf",
-          500: "#14b8a6",
-          600: "#0d9488",
-          700: "#0f766e",
-          800: "#115e59",
-          900: "#134e4a",
-          950: "#042f2e",
+          50: "rgb(var(--brand-50) / <alpha-value>)",
+          100: "rgb(var(--brand-100) / <alpha-value>)",
+          200: "rgb(var(--brand-200) / <alpha-value>)",
+          300: "rgb(var(--brand-300) / <alpha-value>)",
+          400: "rgb(var(--brand-400) / <alpha-value>)",
+          500: "rgb(var(--brand-500) / <alpha-value>)",
+          600: "rgb(var(--brand-600) / <alpha-value>)",
+          700: "rgb(var(--brand-700) / <alpha-value>)",
+          800: "rgb(var(--brand-800) / <alpha-value>)",
+          900: "rgb(var(--brand-900) / <alpha-value>)",
+          950: "rgb(var(--brand-950) / <alpha-value>)",
         },
         // 暖琥珀强调色
         accent: {
@@ -34,7 +33,7 @@ const config: Config = {
           600: "#d97706",
           700: "#b45309",
         },
-        // 语义表面色（暖灰 stone 系，跟随 CSS 变量）
+        // 语义表面色（跟随 CSS 变量）
         surface: {
           0: "rgb(var(--bg-0) / <alpha-value>)",
           1: "rgb(var(--bg-1) / <alpha-value>)",
@@ -53,7 +52,7 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        sans: ["system-ui", '"PingFang SC"', '"Microsoft YaHei"', '"Noto Sans CJK SC"', "sans-serif"],
         mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Monaco", "Consolas", "monospace"],
       },
       backgroundImage: {
@@ -111,7 +110,6 @@ const config: Config = {
         "pulse-ring":  { "0%": { transform: "scale(0.95)", opacity: "0.8" }, "100%": { transform: "scale(1.6)", opacity: "0" } },
         "radar-ping":  { "0%": { transform: "scale(1)", opacity: "1" }, "100%": { transform: "scale(2.2)", opacity: "0" } },
         "spin-slow":   { from: { transform: "rotate(0deg)" }, to: { transform: "rotate(360deg)" } },
-        "bounce-subtle":{ "0%, 100%": { transform: "translateY(0)" }, "50%": { transform: "translateY(-5px)" } },
         shimmer:       { "0%": { transform: "translateX(-100%)" }, "100%": { transform: "translateX(100%)" } },
         "skeleton-shimmer": {
           "0%": { backgroundPosition: "200% 0" },
@@ -129,7 +127,6 @@ const config: Config = {
       transitionTimingFunction: {
         "spring":  "cubic-bezier(0.16, 1, 0.3, 1)",
         "smooth":  "cubic-bezier(0.4, 0, 0.2, 1)",
-        "bounce":  "cubic-bezier(0.34, 1.56, 0.64, 1)",
       },
     },
   },

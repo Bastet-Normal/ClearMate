@@ -1,19 +1,21 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Volume2, VolumeX, ChevronLeft, Search, Copy, AlertTriangle, Drama, Camera, MessageSquare, Phone } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Volume2, VolumeX, ChevronRight, ChevronDown, Search, Copy, AlertTriangle, Drama, Camera, MessageSquare, Phone } from "lucide-react";
 import Link from "next/link";
 import { searchCategoryRisks, type CategoryRisk } from "@/lib/category-risks";
 import { safeGetItem } from "@/lib/client-storage";
 import { useToast } from "@/components/ui/toast";
 import { SectionCard } from "@/components/ui/section-card";
-import { cn } from "@/lib/utils";
+import { CaseBack } from "@/components/ui/case-back";
 
 const HOT_KEYWORDS = ["一口价黄金", "网购退款", "租房押金", "网贷解冻", "医美贷款", "投资理财", "外卖赔付", "跟团旅游", "网络培训"];
 
 export default function AvoidPitPage() {
   const [query, setQuery]               = useState("");
   const [results, setResults]           = useState<CategoryRisk[]>([]);
+  const [topicsOpen, setTopicsOpen] = useState(true);
+  const guideHeading = useRef<HTMLHeadingElement>(null);
   const [searched, setSearched]         = useState(false);
   const [playingTitle, setPlayingTitle] = useState<string | null>(null);
   const { toast } = useToast();
@@ -28,7 +30,7 @@ export default function AvoidPitPage() {
   }, [query]);
 
   function speak(cat: CategoryRisk) {
-    if (!window.speechSynthesis) return;
+    if (!window.speechSynthesis) { toast.error("当前浏览器不支持朗读"); return; }
     if (playingTitle === cat.title) { window.speechSynthesis.cancel(); setPlayingTitle(null); return; }
     window.speechSynthesis.cancel();
 
@@ -40,165 +42,131 @@ export default function AvoidPitPage() {
     window.speechSynthesis.speak(utt); setPlayingTitle(cat.title);
   }
 
-  function handleSearch() {
-    if (!query.trim()) return;
-    setResults(searchCategoryRisks(query));
+  function findGuide(term: string) {
+    if (!term.trim()) return;
+    setQuery(term);
+    setResults(searchCategoryRisks(term));
+    setTopicsOpen(false);
     setSearched(true);
+    requestAnimationFrame(() => guideHeading.current?.focus());
   }
 
-  function copy(scripts: string[]) {
-    navigator.clipboard.writeText(scripts.map((s, i) => `${i + 1}. ${s}`).join("\n"));
-    toast.success("已复制全部反套路话术");
+  async function copy(scripts: string[]) {
+    try {
+      await navigator.clipboard.writeText(scripts.join("\n"));
+      toast.success("已复制沟通用语");
+    } catch { toast.error("暂时无法复制，可以长按选中文字。"); }
   }
 
-  const dotList = (items: string[], dotClass: string) => (
-    <ul className="space-y-2">
-      {items.map((p, i) => (
-        <li key={i} className="text-sm text-fg-secondary flex items-start gap-2">
-          <span className={cn("font-bold shrink-0 mt-0.5", dotClass)}>•</span>
-          <span className="leading-relaxed">{p}</span>
-        </li>
-      ))}
+  const guideList = (items: string[]) => (
+    <ul className="guide-reading-list">
+      {items.map(item => <li key={item}>{item}</li>)}
     </ul>
   );
 
   return (
-    <div className="min-h-screen page-bg">
-      <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
+    <div className="workspace-page">
+      <div className="workspace-shell guide-shell">
+        <CaseBack href="/">返回首页</CaseBack>
+        <div className="workspace-flow">
+          <header className="workspace-intro"><div>
+            <h1>消费避坑指南</h1>
+            <p>选个话题，或搜索您关心的商品和服务</p>
+          </div></header>
 
-        <Link href="/" className="inline-flex items-center gap-1.5 text-sm text-fg-muted hover:text-brand-600 dark:hover:text-brand-400 transition-colors animate-fade-in">
-          <ChevronLeft className="h-4 w-4" /> 返回首页
-        </Link>
-
-        {/* Header */}
-        <div className="animate-fade-in">
-          <h1 className="text-2xl sm:text-3xl font-black text-fg-primary">🛡️ 避坑检索</h1>
-          <p className="mt-1 text-sm text-fg-muted">买前搜一搜，消费不踩坑。输入商品、场景或陷阱词，快速获取避坑秘籍</p>
-        </div>
-
-        {/* Search */}
-        <div className="space-y-3.5 animate-fade-in">
-          <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint pointer-events-none" />
-              <input
-                value={query}
-                onChange={e => setQuery(e.target.value)}
-                onKeyDown={e => e.key === "Enter" && handleSearch()}
-                placeholder="搜索黄金、租房、网贷、虚假续费..."
-                className="input-field pl-10 py-3 text-base"
-              />
+          <section className="guide-picker" aria-label="查找消费话题">
+            <form className="guide-search" role="search" onSubmit={event => { event.preventDefault(); findGuide(query); }}>
+              <label className="guide-search-field">
+                <Search aria-hidden="true" />
+                <input type="search" aria-label="搜索消费话题" placeholder="搜索商品或服务" value={query}
+                  onChange={event => setQuery(event.target.value)} />
+              </label>
+              <button type="submit" disabled={!query.trim()} className="workspace-primary">查一查</button>
+            </form>
+            {searched ? <button type="button" className="guide-picker-toggle" aria-expanded={topicsOpen} aria-controls="guide-topics"
+              onClick={() => setTopicsOpen(!topicsOpen)}>换个话题 <ChevronDown aria-hidden="true" /></button>
+              : <h2 className="journal-section-heading">常见话题</h2>}
+            <div id="guide-topics" className="guide-topics" hidden={!topicsOpen}>
+              {HOT_KEYWORDS.map(kw => (
+                <button type="button" key={kw} onClick={() => findGuide(kw)}>{kw}<ChevronRight aria-hidden="true" /></button>
+              ))}
             </div>
-            <button onClick={handleSearch} disabled={!query.trim()} className="btn btn-lg btn-primary px-8 shrink-0">
-              查一查
-            </button>
-          </div>
+          </section>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-fg-faint uppercase tracking-wider shrink-0">热门搜索:</span>
-            {HOT_KEYWORDS.map(kw => (
-              <button
-                key={kw}
-                onClick={() => { setQuery(kw); setResults(searchCategoryRisks(kw)); setSearched(true); }}
-                className={cn(
-                  "rounded-lg px-2.5 py-1 text-xs font-semibold transition-all border",
-                  "bg-surface-0 text-fg-muted border-border",
-                  "hover:border-brand-300 dark:hover:border-brand-700 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-brand-50/30"
-                )}
-              >
-                {kw}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* No results */}
-        {searched && results.length === 0 && (
-          <div className="card rounded-2xl p-10 text-center space-y-4 animate-scale-in">
-            <span className="text-5xl inline-block">🤔</span>
-            <div className="space-y-1">
-              <h3 className="text-base font-bold text-fg-primary">未找到完全吻合的预置条款</h3>
-              <p className="text-sm text-fg-muted">您可以尝试精简关键词，或直接提交给 AI 进行实时评估。</p>
-            </div>
-            <Link href="/tasks/new?type=scam_check" className="btn btn-md btn-primary inline-flex">
-              由 AI 详细分析此遭遇
-            </Link>
-          </div>
-        )}
-
-        {/* Results */}
-        {results.map((cat, idx) => (
-          <div key={cat.title} className="space-y-4 animate-fade-in-up" style={{ animationDelay: `${idx * 100}ms` }}>
-            {/* Title / TTS */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-              <div className="flex items-center gap-3">
-                <span className="text-3xl shrink-0">{cat.icon}</span>
-                <h2 className="text-xl sm:text-2xl font-black text-fg-primary">{cat.title}避坑指南</h2>
+          {/* No results */}
+          {searched && results.length === 0 && (
+            <div className="workspace-panel case-list-empty">
+              <Search aria-hidden="true" />
+              <div className="space-y-1">
+                <h2 ref={guideHeading} tabIndex={-1} className="workspace-section-title">没找到这个话题</h2>
+                <p className="text-sm text-fg-muted">可以换个短一些的词，或说说您遇到的事。</p>
               </div>
-              <button onClick={() => speak(cat)} className={cn("btn btn-sm", playingTitle === cat.title ? "btn-danger animate-pulse" : "btn-secondary")}>
-                {playingTitle === cat.title ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-                {playingTitle === cat.title ? "停止播放" : "读给我听"}
-              </button>
-            </div>
-
-            <SectionCard title="高频风险点" icon={AlertTriangle} color="red">
-              {dotList(cat.riskPoints, "text-red-500")}
-            </SectionCard>
-
-            <SectionCard title="常见套路" icon={Drama} color="amber">
-              {dotList(cat.commonTricks, "text-amber-500")}
-            </SectionCard>
-
-            <SectionCard title="取证要点" icon={Camera} color="sky">
-              {dotList(cat.evidenceTips, "text-sky-500")}
-            </SectionCard>
-
-            <SectionCard title="反制/应对话术" icon={MessageSquare} color="emerald"
-              headerExtra={
-                <button onClick={() => copy(cat.counterScripts)} className="btn btn-sm btn-secondary hover:bg-emerald-50 hover:text-emerald-700 dark:hover:bg-emerald-950/40">
-                  <Copy className="h-3 w-3" /> 复制全部话术
-                </button>
-              }
-            >
-              <ul className="space-y-2.5">
-                {cat.counterScripts.map((s, i) => (
-                  <li key={i} className="text-sm text-fg-secondary font-medium pl-3.5 border-l-2 border-emerald-300 dark:border-emerald-700 leading-relaxed">
-                    {s}
-                  </li>
-                ))}
-              </ul>
-            </SectionCard>
-
-            {/* Channels */}
-            {cat.relatedHelp.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold uppercase tracking-widest text-fg-faint flex items-center gap-1.5">
-                  <Phone className="h-3.5 w-3.5" /> 推荐维权求助渠道
-                </h3>
-                <div className="flex flex-wrap gap-2">
-                  {cat.relatedHelp.map(h => (
-                    <div key={h.name} className="flex items-center gap-1.5 rounded-xl bg-surface-0 px-3 py-2 text-xs border border-border shadow-sm">
-                      <span className="font-bold text-brand-600 dark:text-brand-400 shrink-0">{h.name}:</span>
-                      {/^\d+$/.test(h.contact) ? (
-                        <a href={`tel:${h.contact}`} className="font-mono font-bold text-fg-primary underline hover:text-brand-500">
-                          {h.contact}
-                        </a>
-                      ) : (
-                        <span className="font-mono font-bold text-fg-primary">{h.contact}</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="pt-2 flex justify-center">
-              <Link href={`/tasks/new?type=scam_check`} className="btn btn-md btn-primary">
-                提交到 AI 进行深度风险核查 <ChevronLeft className="h-4 w-4 rotate-180" />
+              <Link href="/tasks/new?type=scam_check" className="workspace-primary inline-flex">
+                说说我的情况
               </Link>
             </div>
-          </div>
-        ))}
+          )}
+
+          {/* Results */}
+          {results.map((cat, index) => (
+            <article key={cat.title} className="guide-article">
+              <header className="guide-article-header">
+                <h2 tabIndex={-1} ref={index === 0 ? guideHeading : undefined} className="workspace-section-title">{cat.title}</h2>
+                <button type="button" onClick={() => speak(cat)} className="care-text-button" aria-pressed={playingTitle === cat.title}>
+                  {playingTitle === cat.title ? <VolumeX aria-hidden="true" /> : <Volume2 aria-hidden="true" />}
+                  {playingTitle === cat.title ? "停止播放" : "读给我听"}
+                </button>
+              </header>
+
+              <div className="guide-sections">
+                <SectionCard title="先留意这些情况" icon={AlertTriangle} color="amber">
+                  {guideList(cat.riskPoints)}
+                </SectionCard>
+
+                <SectionCard title="常见套路" icon={Drama} defaultOpen={false}>
+                  {guideList(cat.commonTricks)}
+                </SectionCard>
+
+                <SectionCard title="哪些记录要留好" icon={Camera} color="slate" defaultOpen={false}>
+                  {guideList(cat.evidenceTips)}
+                </SectionCard>
+
+                <SectionCard title="可以这样说" icon={MessageSquare}
+                  headerExtra={
+                    <button onClick={() => copy(cat.counterScripts)} className="care-text-button guide-copy">
+                      <Copy className="h-3 w-3" /> 复制这些话
+                    </button>
+                  }
+                >
+                  {guideList(cat.counterScripts)}
+                </SectionCard>
+              </div>
+
+              {/* Channels */}
+              {cat.relatedHelp.length > 0 && (
+                <section className="guide-contacts" aria-label="求助渠道">
+                  <h3 className="journal-section-heading">可以找谁帮忙</h3>
+                  <ul>
+                    {cat.relatedHelp.map(h => (
+                      <li key={h.name}>
+                        <span>{h.name}</span>
+                        {/^\d+$/.test(h.contact) ? (
+                          <a href={`tel:${h.contact}`} className="care-text-button" aria-label={`拨打${h.name} ${h.contact}`}>
+                            <Phone aria-hidden="true" /> {h.contact}
+                          </a>
+                        ) : <span>{h.contact}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              <Link href="/tasks/new?type=scam_check" className="workspace-primary">
+                说说我的情况 <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </article>
+          ))}
+        </div>
       </div>
     </div>
   );

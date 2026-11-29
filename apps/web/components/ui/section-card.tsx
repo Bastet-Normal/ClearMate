@@ -41,38 +41,25 @@ export function SectionCard({
 }: SectionCardProps) {
   const [open, setOpen] = useState(defaultOpen);
 
+  const heading = <>
+    {Icon && <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", colorMap[color])}>
+      <Icon className="h-5 w-5" />
+    </span>}
+    <span>{title}</span>
+  </>;
   return (
-    <div className={cn("card rounded-xl overflow-hidden", className)}>
-      <div
-        className={cn(
-          "flex w-full items-center justify-between px-4 py-3 text-left transition-colors",
-          collapsible && "cursor-pointer hover:bg-surface-1"
-        )}
-        onClick={() => collapsible && setOpen(v => !v)}
-      >
-        <div className="flex items-center gap-2.5">
-          {Icon && (
-            <div className={cn("flex h-7 w-7 items-center justify-center rounded-lg", colorMap[color])}>
-              <Icon className="h-4 w-4" />
-            </div>
-          )}
-          <span className="font-semibold text-sm text-fg-primary">{title}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          {headerExtra}
-          {collapsible && (
-            open
-              ? <ChevronUp className="h-4 w-4 text-fg-faint" />
-              : <ChevronDown className="h-4 w-4 text-fg-faint" />
-          )}
-        </div>
+    <section className={cn("workspace-panel overflow-hidden", className)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 px-4">
+        <h3 className="grow font-semibold">
+          {collapsible ? <button type="button" className="section-card-toggle flex w-full items-center gap-2.5 px-2 py-3 text-left"
+            aria-expanded={open} onClick={() => setOpen(!open)}>
+            {heading}
+            {open ? <ChevronUp className="ml-auto h-5 w-5" /> : <ChevronDown className="ml-auto h-5 w-5" />}
+          </button> : <span className="flex items-center gap-2.5 py-3">{heading}</span>}
+        </h3>
+        {headerExtra}
       </div>
-
-      {open && (
-        <div className="border-t border-border px-4 py-3 animate-fade-in">
-          {children}
-        </div>
-      )}
-    </div>
+      {open && <div className="border-t border-border px-4 py-3">{children}</div>}
+    </section>
   );
 }

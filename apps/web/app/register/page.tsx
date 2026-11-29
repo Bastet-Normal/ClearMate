@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, Mail, Lock, User, ShieldCheck, AlertCircle, ArrowRight } from "lucide-react";
+import { Eye, EyeOff, Mail, Lock, User, AlertCircle, ArrowRight } from "lucide-react";
 import { register } from "@/lib/local-store";
+import { CaseBack } from "@/components/ui/case-back";
 import { FormField, Input } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 
@@ -82,109 +83,103 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center px-4 py-12 page-bg">
-      <div className="w-full max-w-md animate-fade-in-up">
+    <div className="workspace-page">
+      <div className="workspace-shell account-shell">
+        <CaseBack href="/login">返回登录</CaseBack>
+        <div className="workspace-flow workspace-auth">
+          <header className="workspace-intro"><h1>创建账号</h1></header>
+          <div className="workspace-panel workspace-section space-y-4">
+            {error && (
+              <div role="alert" className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-800 p-3.5 animate-shake">
+                <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
+                <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
+              </div>
+            )}
 
-        {/* Logo */}
-        <div className="mb-8 text-center">
-          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500 to-brand-600 shadow-xl shadow-brand-500/25">
-            <ShieldCheck className="h-7 w-7 text-white" />
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <FormField label="昵称" htmlFor="nickname">
+                <Input
+                  id="nickname"
+                  type="text"
+                  required
+                  value={form.nickname}
+                  onChange={e => updateField("nickname", e.target.value)}
+                  placeholder="怎么称呼您？"
+                  leftIcon={<User className="h-4 w-4" />}
+                />
+              </FormField>
+
+              <FormField label="邮箱地址" htmlFor="email">
+                <Input
+                  id="email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={form.email}
+                  onChange={e => updateField("email", e.target.value)}
+                  placeholder="your@email.com"
+                  leftIcon={<Mail className="h-4 w-4" />}
+                />
+              </FormField>
+
+              <FormField label="密码" htmlFor="password">
+                <Input
+                  id="password"
+                  type={showPwd ? "text" : "password"}
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={form.password}
+                  onChange={e => updateField("password", e.target.value)}
+                  placeholder="至少 6 位"
+                  leftIcon={<Lock className="h-4 w-4" />}
+                  rightSlot={
+                    <button
+                      type="button"
+                      onClick={() => setShowPwd(v => !v)}
+                      aria-label={showPwd ? "隐藏密码" : "显示密码"}
+                      className="auth-password-button pointer-events-auto"
+                    >
+                      {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  }
+                />
+                <PasswordStrength password={form.password} />
+              </FormField>
+
+              {/* Submit */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="workspace-primary w-full mt-2"
+              >
+                {loading ? (
+                  <>
+                    <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
+                    注册中...
+                  </>
+                ) : (
+                  <>
+                    免费注册
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </form>
+
+            {/* Login link */}
+            <p className="workspace-copy auth-links">
+              已有账号？{" "}
+              <Link href="/login">
+                去登录
+              </Link>
+            </p>
           </div>
-          <h1 className="text-2xl font-black text-fg-primary">创建账号</h1>
-          <p className="mt-1.5 text-sm text-fg-muted">免费使用 ClearMate 全部功能</p>
-        </div>
 
-        <div className="card card-elevated rounded-3xl p-8 space-y-5">
-          {error && (
-            <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 dark:bg-red-950/40 dark:border-red-800 p-3.5 animate-shake">
-              <AlertCircle className="h-4 w-4 text-red-500 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-700 dark:text-red-400">{error}</p>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <FormField label="昵称" htmlFor="nickname">
-              <Input
-                id="nickname"
-                type="text"
-                required
-                value={form.nickname}
-                onChange={e => updateField("nickname", e.target.value)}
-                placeholder="怎么称呼您？"
-                leftIcon={<User className="h-4 w-4" />}
-              />
-            </FormField>
-
-            <FormField label="邮箱地址" htmlFor="email">
-              <Input
-                id="email"
-                type="email"
-                required
-                autoComplete="email"
-                value={form.email}
-                onChange={e => updateField("email", e.target.value)}
-                placeholder="your@email.com"
-                leftIcon={<Mail className="h-4 w-4" />}
-              />
-            </FormField>
-
-            <FormField label="密码" htmlFor="password">
-              <Input
-                id="password"
-                type={showPwd ? "text" : "password"}
-                required
-                minLength={6}
-                autoComplete="new-password"
-                value={form.password}
-                onChange={e => updateField("password", e.target.value)}
-                placeholder="至少 6 位"
-                leftIcon={<Lock className="h-4 w-4" />}
-                rightSlot={
-                  <button
-                    type="button"
-                    onClick={() => setShowPwd(v => !v)}
-                    aria-label={showPwd ? "隐藏密码" : "显示密码"}
-                    className="text-fg-faint hover:text-fg-secondary transition-colors pointer-events-auto"
-                  >
-                    {showPwd ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                }
-              />
-              <PasswordStrength password={form.password} />
-            </FormField>
-
-            {/* Submit */}
-            <button
-              type="submit"
-              disabled={loading}
-              className="btn btn-lg btn-primary w-full mt-2"
-            >
-              {loading ? (
-                <>
-                  <span className="h-4 w-4 rounded-full border-2 border-white/30 border-t-white animate-spin" />
-                  注册中...
-                </>
-              ) : (
-                <>
-                  免费注册
-                  <ArrowRight className="h-4 w-4" />
-                </>
-              )}
-            </button>
-          </form>
-
-          {/* Login link */}
-          <p className="text-center text-sm text-fg-muted">
-            已有账号？{" "}
-            <Link href="/login" className="font-semibold text-brand-600 hover:text-brand-700 dark:text-brand-400 dark:hover:text-brand-300 transition-colors">
-              去登录
-            </Link>
+          <p className="workspace-copy">
+            事项和草稿保存在当前设备。更换浏览器或设备前，可在设置里下载备份。
           </p>
         </div>
-
-        <p className="mt-5 text-center text-xs text-fg-faint">
-          注册即表示您同意服务条款。账号数据按所选模式保存在本地浏览器或自建后端 🔒
-        </p>
       </div>
     </div>
   );

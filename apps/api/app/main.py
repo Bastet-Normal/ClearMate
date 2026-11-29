@@ -1,24 +1,29 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import select
 
+from app.api.v1.analyses import preview_router
 from app.api.v1.analyses import router as analyses_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.files import router as files_router
 from app.api.v1.tasks import router as tasks_router
 from app.core.config import settings
 from app.core.database import Base, async_engine
-from app.models import Analysis, File, Task, User  # noqa: F401 – ensure models registered on Base
+from app.models import Task
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Auto-create tables on startup (dev only – use Alembic in production)."""
-    if settings.DATABASE_URL.startswith("sqlite"):
+    if settings.ENVIRONMENT != "production" and settings.DATABASE_URL.startswith("sqlite"):
         async with async_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-    yield
+    try:
+        yield
+    finally:
+        await async_engine.dispose()
 
 
 app = FastAPI(
@@ -58,6 +63,7 @@ async def add_security_headers(request, call_next):
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(tasks_router, prefix="/api/v1")
 app.include_router(analyses_router, prefix="/api/v1")
+app.include_router(preview_router, prefix="/api/v1")
 app.include_router(files_router, prefix="/api/v1")
 
 
@@ -65,3 +71,13 @@ app.include_router(files_router, prefix="/api/v1")
 @app.get("/health", tags=["health"])
 async def health_check():
     return {"status": "ok", "version": settings.APP_VERSION}
+
+
+@app.get("/ready", tags=["health"])
+async def readiness():
+    try:
+        async with async_engine.connect() as connection:
+            await connection.execute(select(Task.id).limit(1))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="数据库暂未就绪") from exc
+    return {"status": "ok"}

@@ -93,3 +93,12 @@ async def test_me_with_token_returns_user(auth_client):
     r = await auth_client.get("/api/v1/auth/me")
     assert r.status_code == 200
     assert r.json()["email"] == "alice@example.com"
+
+
+async def test_unicode_password_compares_the_full_value(client):
+    password = "长" * 26 + "甲"
+    data = {"email": "long@example.com", "nickname": "Long pass", "password": password}
+    assert (await client.post("/api/v1/auth/register", json=data)).status_code == 201
+    assert (await client.post("/api/v1/auth/login", json=data)).status_code == 200
+    data["password"] = "长" * 26 + "乙"
+    assert (await client.post("/api/v1/auth/login", json=data)).status_code == 401

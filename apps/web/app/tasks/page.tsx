@@ -2,136 +2,190 @@
 
 import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
-import { Plus, Search, SortDesc, Clock } from "lucide-react";
-import { getUserTasks, deleteTask } from "@/lib/local-store";
-import { useRequireAuth } from "@/lib/use-require-auth";
-import { useConfirm } from "@/components/ui/confirm";
-import { EmptyState } from "@/components/ui/empty-state";
+import { CalendarClock, ChevronRight, FolderOpen, Plus, Search } from "lucide-react";
+import { getTaskPreviews, workspaceScope, type TaskPreview } from "@/lib/local-store";
+import { readWorkspace } from "@/lib/workspace-store";
+import { caseDraftId, type CaseDraft } from "@/lib/workspace-schema";
+import { caseMaterialTitle } from "@/lib/utils";
 import { TaskItem } from "@/components/ui/task-item";
-import { Select } from "@/components/ui/form";
-import { cn } from "@/lib/utils";
-import { TYPE_LABELS, RISK_ORDER } from "@/lib/meta";
-import type { Task } from "@/types";
+import { CareTopicIcon } from "@/components/ui/care-topic-icon";
+import { TYPE_LABELS, RISK_META, RISK_ORDER } from "@/lib/meta";
 
 const TYPE_OPTIONS = [
   { value: "", label: "全部类型" },
-  { value: "scam_check", label: TYPE_LABELS.scam_check.label },
-  { value: "refund_request", label: TYPE_LABELS.refund_request.label },
-  { value: "subscription_cancel", label: TYPE_LABELS.subscription_cancel.label },
-  { value: "document_review", label: TYPE_LABELS.document_review.label },
-  { value: "general_life_issue", label: TYPE_LABELS.general_life_issue.label },
+  ...Object.entries(TYPE_LABELS).map(([value, meta]) => ({ value, label: meta.shortLabel })),
 ];
 
 const RISK_OPTIONS = [
   { value: "", label: "全部风险" },
-  { value: "critical", label: "🔴 极高风险" },
-  { value: "high", label: "🟠 高风险" },
-  { value: "medium", label: "🟡 中风险" },
-  { value: "low", label: "🟢 低风险" },
+  ...Object.entries(RISK_META).map(([value, meta]) => ({ value, label: meta.label })),
 ];
 
+function draftRow(draft: CaseDraft) {
+  const { type, review, updated_at } = draft;
+  const heading = review?.heading ?? TYPE_LABELS[type].shortLabel;
+  const [topic, ...stage] = heading.split(" · ");
+  const customTitle = review?.title.trim();
+  const name = customTitle && customTitle !== heading ? customTitle : caseMaterialTitle(draft);
+  return { id: caseDraftId(draft), type, updated_at, name: name || topic,
+    context: name ? heading : stage.join(" · ") };
+}
+
+function draftUpdateLabel(value: string) {
+  const date = new Date(value);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return "今天 " + date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+  }
+  return date.toLocaleDateString("zh-CN", {
+    year: date.getFullYear() === now.getFullYear() ? undefined : "numeric", month: "long", day: "numeric",
+  });
+}
+
 export default function TasksPage() {
-  useRequireAuth();
-  const confirm2 = useConfirm();
-  const [tasks,      setTasks]      = useState<Task[]>([]);
-  const [search,     setSearch]     = useState("");
+  const [tasks, setTasks] = useState<TaskPreview[]>([]);
+  const [drafts, setDrafts] = useState<ReturnType<typeof draftRow>[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [readError, setReadError] = useState(false);
+  const [search, setSearch] = useState("");
   const [filterType, setFilterType] = useState("");
   const [filterRisk, setFilterRisk] = useState("");
-  const [sortBy,     setSortBy]     = useState<"time" | "risk">("time");
+  const [sortBy, setSortBy] = useState<"time" | "risk">("time");
 
-  useEffect(() => { setTasks(getUserTasks()); }, []);
+  useEffect(() => {
+    let request = 0;
+    const refresh = () => {
+      const current = ++request;
+      setLoading(true);
+      setReadError(false);
+      readWorkspace(workspaceScope())
+        .then(workspace => {
+          if (current !== request) return;
+          setTasks(getTaskPreviews(workspace));
+          // Older versions appended each edited draft but did not record its date.
+          setDrafts((workspace.case_drafts ?? []).map(draftRow).reverse().sort((a, b) =>
+            (b.updated_at ? Date.parse(b.updated_at) : 0) - (a.updated_at ? Date.parse(a.updated_at) : 0)));
+        })
+        .catch(() => { if (current === request) { setTasks([]); setDrafts([]); setReadError(true); } })
+        .finally(() => { if (current === request) setLoading(false); });
+    };
+    refresh();
+    window.addEventListener("cm:auth-change", refresh);
+    return () => { request += 1; window.removeEventListener("cm:auth-change", refresh); };
+  }, []);
 
   const sortedFiltered = useMemo(() => {
-    let list = tasks.filter(t => {
-      if (search     && !t.title.toLowerCase().includes(search.toLowerCase()) && !t.description.toLowerCase().includes(search.toLowerCase())) return false;
-      if (filterType && t.task_type  !== filterType) return false;
-      if (filterRisk && t.risk_level !== filterRisk) return false;
+    const query = search.trim().toLowerCase();
+    const list = tasks.filter(task => {
+      if (query && ![task.title, task.description, task.confirmed_facts?.merchant ?? "",
+        ...(task.evidence ?? []).map(entry => entry.name), ...(task.timeline ?? []).map(entry => entry.note)]
+        .some(text => text.toLowerCase().includes(query))) return false;
+      if (filterType && task.task_type !== filterType) return false;
+      if (filterRisk && task.risk_level !== filterRisk) return false;
       return true;
     });
-    return [...list].sort((a, b) => {
+    return list.sort((a, b) => {
       if (sortBy === "risk") {
         const diff = (RISK_ORDER[a.risk_level ?? "low"] ?? 4) - (RISK_ORDER[b.risk_level ?? "low"] ?? 4);
         if (diff !== 0) return diff;
       }
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      return Date.parse(b.updated_at) - Date.parse(a.updated_at);
     });
   }, [tasks, search, filterType, filterRisk, sortBy]);
 
-  async function handleDelete(id: string) {
-    const ok = await confirm2({ title: "删除任务", message: "确定删除这个任务？此操作不可恢复。", confirmText: "删除", danger: true });
-    if (!ok) return;
-    deleteTask(id);
-    setTasks(getUserTasks());
+  const filtered = Boolean(search.trim() || filterRisk || filterType);
+  function clearFilters() {
+    setSearch(""); setFilterType(""); setFilterRisk("");
+    setSortBy("time");
   }
 
+  const newCaseLink = (
+    <Link href="/tasks/new" className="workspace-primary shrink-0">
+      <Plus className="h-4 w-4" aria-hidden="true" /> 记一件事
+    </Link>
+  );
+
   return (
-    <div className="min-h-screen page-bg">
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-12 space-y-6">
-
-        {/* Header */}
-        <div className="flex items-center justify-between animate-fade-in">
+    <div className="workspace-page">
+      <div className="workspace-shell case-list-shell">
+        <header className="workspace-intro journal-intro">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-black text-fg-primary">我的任务</h1>
-            <p className="mt-1 text-sm text-fg-muted">
-              共 {sortedFiltered.length} 个{sortedFiltered.length !== tasks.length ? `（筛选自 ${tasks.length}）` : ""}
-            </p>
+            <h1>我的事情</h1>
+            {!loading && !readError && tasks.length > 0 && <p aria-live="polite">
+              {filtered ? `找到 ${sortedFiltered.length} 件，共 ${tasks.length} 件` : `已保存 ${tasks.length} 件`}
+            </p>}
           </div>
-          <Link href="/" className="btn btn-md btn-primary">
-            <Plus className="h-4 w-4" /> 新建分析
-          </Link>
-        </div>
+          {(tasks.length > 0 || drafts.length > 0 || readError) && newCaseLink}
+        </header>
 
-        {/* Filter bar */}
-        {tasks.length > 0 && (
-          <div className="flex flex-wrap gap-2 animate-fade-in">
-            <div className="relative flex-1 min-w-[180px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint pointer-events-none z-10" />
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="搜索任务..."
-                className="input-field pl-9 py-2 text-sm"
-              />
+        {!loading && !filtered && drafts.length > 0 && <section className="draft-group" aria-label="本机草稿">
+          <h2>继续草稿</h2>
+          <ul className="draft-list">{drafts.map(draft => (
+            <li key={draft.id} data-scenario={draft.type}>
+              <Link className="draft-link workspace-panel" href={`/tasks/new?draft=${encodeURIComponent(draft.id)}`}>
+                <span className="case-card-icon"><CareTopicIcon type={draft.type} /></span>
+                <span className="draft-copy"><strong>{draft.name}</strong>
+                  {draft.context && <span>{draft.context}</span>}
+                </span>
+                {draft.updated_at && <time dateTime={draft.updated_at}><span className="sr-only">最后编辑于</span>{draftUpdateLabel(draft.updated_at)}</time>}
+                <ChevronRight className="case-card-chevron" aria-hidden="true" />
+              </Link>
+            </li>
+          ))}</ul>
+        </section>}
+        {tasks.length > 0 && <div className="journal-tools">
+          <details className="case-search-tools">
+            <summary><Search aria-hidden="true" /> 查找事情{filtered ? "（已筛选）" : sortBy === "risk" ? "（按风险排序）" : ""}</summary>
+            <div className="case-filters" role="search" aria-label="查找事项">
+              <div className="case-search">
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <input
+                  type="search"
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  aria-label="搜索事项" placeholder="找名称、经过或商家答复"
+                  className="workspace-input"
+                />
+              </div>
+              <select aria-label="事项类型" value={filterType} onChange={e => setFilterType(e.target.value)} className="workspace-input">
+                {TYPE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <select aria-label="风险等级" value={filterRisk} onChange={e => setFilterRisk(e.target.value)} className="workspace-input">
+                {RISK_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+              <select aria-label="排序方式" value={sortBy} onChange={e => setSortBy(e.target.value === "risk" ? "risk" : "time")} className="workspace-input">
+                <option value="time">按更新</option>
+                <option value="risk">按风险</option>
+              </select>
             </div>
+            {(filtered || sortBy !== "time") && <button type="button" className="care-text-button" onClick={clearFilters}>显示全部，按最近更新排</button>}
+          </details>
+          <Link href="/dashboard" className="journal-date-link"><CalendarClock aria-hidden="true" /> 跟进日期</Link>
+        </div>}
 
-            <Select value={filterType} onChange={e => setFilterType(e.target.value)} className="py-2 text-sm w-auto">
-              {TYPE_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-
-            <Select value={filterRisk} onChange={e => setFilterRisk(e.target.value)} className="py-2 text-sm w-auto">
-              {RISK_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-            </Select>
-
-            <button
-              onClick={() => setSortBy(s => s === "time" ? "risk" : "time")}
-              className={cn(
-                "flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm font-medium transition-all",
-                sortBy === "risk"
-                  ? "bg-brand-50 dark:bg-brand-950/40 border-brand-300 dark:border-brand-700 text-brand-700 dark:text-brand-300"
-                  : "bg-surface-0 border-border text-fg-muted hover:bg-surface-2"
-              )}
-            >
-              {sortBy === "risk" ? <SortDesc className="h-3.5 w-3.5" /> : <Clock className="h-3.5 w-3.5" />}
-              {sortBy === "risk" ? "按风险" : "按时间"}
+        {loading ? <p className="workspace-panel p-5" role="status">正在读取本机事项…</p>
+          : readError ? <p className="workspace-panel p-5" role="alert">无法读取工作区，请检查浏览器存储设置。</p>
+          : tasks.length === 0 && drafts.length > 0 ? null : tasks.length === 0 ? (
+          <section className="workspace-panel case-list-empty">
+            <FolderOpen aria-hidden="true" />
+            <h2 className="workspace-section-title">还没有存下来的事</h2>
+            <p>有消费问题时，可以从这里开始。保存后，随时回来接着办。</p>
+            {newCaseLink}
+          </section>
+        ) : sortedFiltered.length === 0 ? (
+          <div className="workspace-panel case-list-empty">
+            <Search className="h-7 w-7" aria-hidden="true" />
+            <h2 className="workspace-section-title">没有找到这件事</h2>
+            <button type="button" className="workspace-text-action" onClick={clearFilters}>
+              清除筛选
             </button>
           </div>
-        )}
-
-        {/* List */}
-        {tasks.length === 0 ? (
-          <div className="card rounded-2xl">
-            <EmptyState preset="no-tasks" action={{ label: "开始第一个分析", href: "/" }} />
-          </div>
-        ) : sortedFiltered.length === 0 ? (
-          <div className="card rounded-2xl">
-            <EmptyState preset="no-results" action={{ label: "清除筛选", onClick: () => { setSearch(""); setFilterType(""); setFilterRisk(""); } }} />
-          </div>
         ) : (
-          <div className="space-y-2.5">
-            {sortedFiltered.map((task, i) => (
-              <TaskItem key={task.id} task={task} index={i} onDelete={handleDelete} />
+          <ul className="case-register" aria-label="事项列表">
+            {sortedFiltered.map((task) => (
+              <li key={task.id}><TaskItem task={task} /></li>
             ))}
-          </div>
+          </ul>
         )}
       </div>
     </div>
